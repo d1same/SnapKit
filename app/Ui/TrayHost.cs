@@ -79,7 +79,8 @@ internal sealed class TrayHost : IDisposable
         _menu.Items.Add(new ToolStripSeparator());
         Add("Settings & Shortcuts", ShowSettings);
         _updateItem = Item("Check for updates…", OnUpdateClicked);
-        _menu.Items.Add(_updateItem);
+        if (!PackagedRuntime.IsPackaged)
+            _menu.Items.Add(_updateItem);
         Add("Exit", Failsafe.Kill);
 
         _currentIcon = IconFactory.Load();
@@ -95,9 +96,12 @@ internal sealed class TrayHost : IDisposable
             if (e.Button == MouseButtons.Left)
                 state.Coordinator.Start(CaptureAction.Area);
         };
-        UpdateCheck.UpdateAvailable += OnUpdateAvailable;
-        if (UpdateCheck.Available is { } existing)
-            OnUpdateAvailable(existing);
+        if (!PackagedRuntime.IsPackaged)
+        {
+            UpdateCheck.UpdateAvailable += OnUpdateAvailable;
+            if (UpdateCheck.Available is { } existing)
+                OnUpdateAvailable(existing);
+        }
         TrayPromoter.KeepBesideClock(RefreshIcon);
     }
 

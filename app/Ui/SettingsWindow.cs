@@ -243,44 +243,53 @@ internal sealed class SettingsWindow : Window
         stack.Children.Add(UiChrome.SectionLabel("Updates"));
         _updateStatus = new TextBlock
         {
-            Text = UpdateCheck.Available is { } available
-                ? $"Update {available.Tag} is available."
-                : $"Running {Brand.Name} v{ReleaseClient.Display} from {ReleaseClient.Owner}/{ReleaseClient.Repo}.",
-            Foreground = UpdateCheck.Available != null ? Palette.Text : Palette.Muted,
+            Text = PackagedRuntime.IsPackaged
+                ? $"Running {Brand.Name} v{ReleaseClient.Display} from Microsoft Store. Updates are managed automatically."
+                : UpdateCheck.Available is { } available
+                    ? $"Update {available.Tag} is available."
+                    : $"Running {Brand.Name} v{ReleaseClient.Display} from {ReleaseClient.Owner}/{ReleaseClient.Repo}.",
+            Foreground = !PackagedRuntime.IsPackaged && UpdateCheck.Available != null ? Palette.Text : Palette.Muted,
             FontFamily = Palette.Font,
             FontSize = 12.5,
             TextWrapping = TextWrapping.Wrap,
             VerticalAlignment = VerticalAlignment.Center
         };
-        var check = UiChrome.CreateButton(
-            UpdateCheck.Available != null ? "View update" : "Check for updates",
-            UpdateCheck.Available != null ? ButtonTone.Primary : ButtonTone.Secondary,
-            minWidth: 132);
-        check.Click += async (_, _) =>
+        if (PackagedRuntime.IsPackaged)
         {
-            if (UpdateCheck.Available is { } pending)
+            stack.Children.Add(UiChrome.Card(_updateStatus));
+        }
+        else
+        {
+            var check = UiChrome.CreateButton(
+                UpdateCheck.Available != null ? "View update" : "Check for updates",
+                UpdateCheck.Available != null ? ButtonTone.Primary : ButtonTone.Secondary,
+                minWidth: 132);
+            check.Click += async (_, _) =>
             {
-                UpdateWindow.Offer(pending);
-                return;
-            }
-            check.IsEnabled = false;
-            check.Content = "Checking…";
-            _updateStatus.Foreground = Palette.Muted;
-            _updateStatus.Text = "Checking GitHub for the latest release…";
-            string message = await UpdateWindow.CheckNow(this);
-            _updateStatus.Text = message;
-            _updateStatus.Foreground = UpdateCheck.Available != null ? Palette.Text : Palette.Muted;
-            check.Content = UpdateCheck.Available != null ? "View update" : "Check for updates";
-            check.IsEnabled = true;
-        };
-        var updateRow = new Grid();
-        updateRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        updateRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        Grid.SetColumn(_updateStatus, 0);
-        Grid.SetColumn(check, 1);
-        updateRow.Children.Add(_updateStatus);
-        updateRow.Children.Add(check);
-        stack.Children.Add(UiChrome.Card(updateRow));
+                if (UpdateCheck.Available is { } pending)
+                {
+                    UpdateWindow.Offer(pending);
+                    return;
+                }
+                check.IsEnabled = false;
+                check.Content = "Checking…";
+                _updateStatus.Foreground = Palette.Muted;
+                _updateStatus.Text = "Checking GitHub for the latest release…";
+                string message = await UpdateWindow.CheckNow(this);
+                _updateStatus.Text = message;
+                _updateStatus.Foreground = UpdateCheck.Available != null ? Palette.Text : Palette.Muted;
+                check.Content = UpdateCheck.Available != null ? "View update" : "Check for updates";
+                check.IsEnabled = true;
+            };
+            var updateRow = new Grid();
+            updateRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            updateRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            Grid.SetColumn(_updateStatus, 0);
+            Grid.SetColumn(check, 1);
+            updateRow.Children.Add(_updateStatus);
+            updateRow.Children.Add(check);
+            stack.Children.Add(UiChrome.Card(updateRow));
+        }
 
         _note = new TextBlock
         {

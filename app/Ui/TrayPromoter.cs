@@ -13,6 +13,8 @@ internal static class TrayPromoter
 
     public static void KeepBesideClock(Action refresh)
     {
+        if (PackagedRuntime.IsPackaged)
+            return;
         var path = Environment.ProcessPath;
         if (string.IsNullOrWhiteSpace(path))
             return;

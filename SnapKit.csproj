@@ -28,7 +28,7 @@
     <NoWarn>$(NoWarn);WFAC010</NoWarn>
     <CopyOutputSymbolsToPublishDirectory>false</CopyOutputSymbolsToPublishDirectory>
     <AllowedReferenceRelatedFileExtensions>.xml</AllowedReferenceRelatedFileExtensions>
-    <DefaultItemExcludes>$(DefaultItemExcludes);core/**;tests/**;tools/**</DefaultItemExcludes>
+    <DefaultItemExcludes>$(DefaultItemExcludes);core/**;tests/**;tools/**;store/**</DefaultItemExcludes>
   </PropertyGroup>
 
   <ItemGroup>
@@ -41,9 +41,11 @@
     <Compile Remove="core/**" />
     <Compile Remove="tests/**" />
     <Compile Remove="tools/**" />
+    <Compile Remove="store/**" />
     <None Remove="core/**" />
     <None Remove="tests/**" />
     <None Remove="tools/**" />
+    <None Remove="store/**" />
     <EmbeddedResource Include="Assets\snapkit.ico" LogicalName="SnapKit.Assets.snapkit.ico" />
     <ProjectReference Include="core\SnapKit.Core.csproj" />
   </ItemGroup>

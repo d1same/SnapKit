@@ -227,7 +227,7 @@ internal static class UpdateCheck
 
     public static void Queue()
     {
-        if (_loopCts != null)
+        if (PackagedRuntime.IsPackaged || _loopCts != null)
             return;
         _loopCts = new CancellationTokenSource();
         var token = _loopCts.Token;

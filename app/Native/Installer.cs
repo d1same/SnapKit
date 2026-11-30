@@ -16,6 +16,8 @@ internal static class Installer
 
     public static bool ShouldInstall()
     {
+        if (PackagedRuntime.IsPackaged)
+            return false;
         var current = Environment.ProcessPath;
         if (string.IsNullOrWhiteSpace(current))
             return false;

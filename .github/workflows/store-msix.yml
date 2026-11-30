@@ -1,0 +1,106 @@
+name: Build Microsoft Store MSIX
+
+on:
+  workflow_dispatch:
+    inputs:
+      identity_name:
+        description: "Partner Center Package/Identity/Name (leave blank to use repo variable MSIX_IDENTITY_NAME)"
+        required: false
+        default: ""
+      publisher:
+        description: "Partner Center Package/Identity/Publisher CN=... (leave blank to use repo variable MSIX_PUBLISHER)"
+        required: false
+        default: ""
+      publisher_display_name:
+        description: "Partner Center PublisherDisplayName (leave blank to use repo variable MSIX_PUBLISHER_DISPLAY_NAME)"
+        required: false
+        default: ""
+      display_name:
+        description: "Store Display Name (defaults to brand.name)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  msix:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Publish self-contained win-x64 binary
+        run: dotnet publish SnapKit.csproj -c Release -r win-x64 --self-contained -o msix_stage
+
+      - name: Build unsigned Store MSIX package
+        shell: pwsh
+        env:
+          INPUT_IDENTITY: ${{ inputs.identity_name }}
+          INPUT_PUBLISHER: ${{ inputs.publisher }}
+          INPUT_PUB_DISPLAY: ${{ inputs.publisher_display_name }}
+          INPUT_DISPLAY: ${{ inputs.display_name }}
+          VAR_IDENTITY: ${{ vars.MSIX_IDENTITY_NAME }}
+          VAR_PUBLISHER: ${{ vars.MSIX_PUBLISHER }}
+          VAR_PUB_DISPLAY: ${{ vars.MSIX_PUBLISHER_DISPLAY_NAME }}
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $brand = (Get-Content "brand.name" -Raw).Trim()
+          $displayName = if ($env:INPUT_DISPLAY) { $env:INPUT_DISPLAY.Trim() } else { $brand }
+          $identity = if ($env:INPUT_IDENTITY) { $env:INPUT_IDENTITY.Trim() } else { $env:VAR_IDENTITY }
+          $publisher = if ($env:INPUT_PUBLISHER) { $env:INPUT_PUBLISHER.Trim() } else { $env:VAR_PUBLISHER }
+          $pubDisplay = if ($env:INPUT_PUB_DISPLAY) { $env:INPUT_PUB_DISPLAY.Trim() } else { $env:VAR_PUB_DISPLAY }
+
+          if ([string]::IsNullOrWhiteSpace($identity) -or [string]::IsNullOrWhiteSpace($publisher) -or [string]::IsNullOrWhiteSpace($pubDisplay)) {
+            throw "Missing Partner Center values! Provide identity_name, publisher (CN=...), and publisher_display_name as workflow inputs or GitHub repo variables (MSIX_IDENTITY_NAME, MSIX_PUBLISHER, MSIX_PUBLISHER_DISPLAY_NAME)."
+          }
+
+          # Extract 3-part version from SnapKit.csproj and append .0 (Microsoft Store reserves the 4th segment).
+          [xml]$csproj = Get-Content "SnapKit.csproj"
+          $rawVer = ($csproj.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1).Trim()
+          $parts = $rawVer.Split('.')
+          while ($parts.Length -lt 3) { $parts += "0" }
+          $msixVer = "$($parts[0]).$($parts[1]).$($parts[2]).0"
+
+          # Keep only the published exe + Store Assets + generated AppxManifest.xml in msix_stage
+          New-Item -ItemType Directory -Force -Path "msix_stage\Assets" | Out-Null
+          Copy-Item "store\Assets\*.png" "msix_stage\Assets\" -Force
+          Remove-Item "msix_stage\Assets\PartnerCenter-300x300.png" -ErrorAction SilentlyContinue
+
+          function XmlEsc([string]$s) { [System.Security.SecurityElement]::Escape($s) }
+
+          $manifest = Get-Content "store\AppxManifest.template.xml" -Raw
+          $manifest = $manifest.Replace("__IDENTITY_NAME__", (XmlEsc $identity))
+          $manifest = $manifest.Replace("__PUBLISHER__", (XmlEsc $publisher))
+          $manifest = $manifest.Replace("__VERSION__", $msixVer)
+          $manifest = $manifest.Replace("__DISPLAY_NAME__", (XmlEsc $displayName))
+          $manifest = $manifest.Replace("__PUBLISHER_DISPLAY_NAME__", (XmlEsc $pubDisplay))
+          $manifest = $manifest.Replace("__EXE_NAME__", "$brand.exe")
+          [System.IO.File]::WriteAllText((Join-Path (Get-Location) "msix_stage\AppxManifest.xml"), $manifest, (New-Object System.Text.UTF8Encoding($false)))
+
+          # Locate Windows SDK makeappx.exe
+          $makeappx = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter "makeappx.exe" -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -like "*\x64\makeappx.exe" } |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1
+          if (-not $makeappx) {
+            throw "Windows SDK makeappx.exe not found on runner."
+          }
+
+          $outFile = "$brand-store-$msixVer-x64.msix"
+          & $makeappx.FullName pack /d "msix_stage" /p $outFile /o
+          if ($LASTEXITCODE -ne 0) { throw "makeappx pack failed with exit code $LASTEXITCODE" }
+
+          Write-Host "Built Store MSIX: $outFile"
+          "MSIX_FILE=$outFile" >> $env:GITHUB_ENV
+
+      - name: Upload Store MSIX artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SnapKit-Store-MSIX
+          path: ${{ env.MSIX_FILE }}
+          retention-days: 30
