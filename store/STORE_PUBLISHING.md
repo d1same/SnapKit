@@ -1,32 +1,37 @@
 # Publishing SnapKit to the Microsoft Store
 
-SnapKit is already configured to run cleanly as a Microsoft Store **MSIX** app (`PackagedRuntime.IsPackaged` automatically disables the GitHub self-installer and self-updater, switches startup to Windows' native `StartupTask`, and lets Microsoft Store sign and update the package for free).
+SnapKit is configured to run cleanly as a Microsoft Store **MSIX** app (`PackagedRuntime.IsPackaged` automatically disables the GitHub self-installer and self-updater, switches startup to Windows' native `StartupTask`, and lets Microsoft Store sign and update the package for free).
 
-## Step 1 — Reserve the App Name in Partner Center (~1 minute)
+> **Privacy & Security:** Never commit Partner Center IDs, Entra tenant/client credentials, or personal contact details to this repository. Keep all Store identifiers and credentials strictly in **GitHub Actions Secrets**.
 
-1. Sign in to [Microsoft Partner Center](https://partner.microsoft.com/dashboard/apps-and-games/overview) with your developer account (`mhmobasheri@hotmail.com`).
-2. Click **Create a new app** → choose **MSIX or PWA app**.
-3. Type **`SnapKit`** → click **Check availability** → **Reserve product name**.
-   *(If `SnapKit` is already reserved by an unpublished app, pick a clean variant like `SnapKit Capture` and note the exact name.)*
-4. In the left menu open **Product management → Product Identity** and copy these 3 exact values:
-   - **`Package/Identity/Name`** *(example: `12345YourName.SnapKit`)*
-   - **`Package/Identity/Publisher`** *(example: `CN=XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX`)*
-   - **`Package/Properties/PublisherDisplayName`**
+## Step 1 — Reserve the App Name in Partner Center
 
-> **Optional (one-time convenience):** Save those 3 values once in GitHub under **Settings → Secrets and variables → Actions → Variables** as:
-> `MSIX_IDENTITY_NAME`, `MSIX_PUBLISHER`, and `MSIX_PUBLISHER_DISPLAY_NAME`.
-> Then future builds only require clicking **Run workflow** with no typing!
+1. Sign in to [Microsoft Partner Center](https://partner.microsoft.com/dashboard/apps-and-games/overview) with your Microsoft developer account.
+2. Click **New product** → choose **MSIX or PWA app**.
+3. Reserve the product name and open **Product management → Product Identity** to copy:
+   - `Package/Identity/Name`
+   - `Package/Identity/Publisher`
+   - `Package/Properties/PublisherDisplayName`
+   - `Store ID` (Product ID)
 
-## Step 2 — Build the Store `.msix` on GitHub (~1 minute)
+Save these in GitHub under **Settings → Secrets and variables → Actions → Secrets**:
+- `MSIX_IDENTITY_NAME`
+- `MSIX_PUBLISHER`
+- `MSIX_PUBLISHER_DISPLAY_NAME`
+- `MSSTORE_PRODUCT_ID`
 
-1. Open [Actions → Build Microsoft Store MSIX](https://github.com/d1same/SnapKit/actions/workflows/store-msix.yml).
-2. Click **Run workflow**, paste your 3 Partner Center values *(or leave blank if you saved them as repo variables)*, and click **Run workflow**.
-3. When finished (~1 minute), download the **`SnapKit-Store-MSIX`** artifact zip and unzip **`SnapKit-store-x.y.z.0-x64.msix`**.
-   *(Do **not** sign it yourself — Microsoft Store signs MSIX packages automatically with Microsoft's trusted certificate for free!)*
+## Step 2 — Build the Initial Store `.msix` on GitHub
 
-## Step 3 — Submit in Partner Center (~3 minutes)
+1. Open [Actions → Build & Publish Microsoft Store MSIX](https://github.com/d1same/SnapKit/actions/workflows/store-msix.yml).
+2. Click **Run workflow** (with `publish_to_store` unchecked for the very first submission) and wait ~1 minute.
+3. Download the **`SnapKit-Store-MSIX`** artifact zip and unzip **`SnapKit-store-x.y.z.0-x64.msix`**.
+   *(Do **not** sign it yourself — Microsoft Store signs MSIX packages automatically with Microsoft's trusted certificate for free.)*
 
-Start a new submission in Partner Center and fill out the 4 required sections:
+## Step 3 — Complete Submission 1 in Partner Center
+
+*(Microsoft Store CLI requires the initial Store submission — listing, screenshots, and IARC age rating — to be created once in Partner Center before automated updates can publish.)*
+
+Fill out the 4 required sections:
 
 - **Packages**: Upload **`SnapKit-store-x.y.z.0-x64.msix`**.
 - **Properties**:
@@ -52,4 +57,14 @@ Start a new submission in Partner Center and fill out the 4 required sections:
     > • Step-by-Step Client Guide recorder — click through any workflow to build a numbered visual guide ready to paste into Outlook, Word, or ticket portals
     > • Combine 2–6 recent shots into Before/After or multi-step images, Pin shots always-on-top, and Print (Ctrl+P) with automatic multi-page pagination
 
-Click **Submit to the Store** — Microsoft Store review typically completes within 24–72 hours!
+## Step 4 — Automatic Updates Going Forward
+
+Once Submission 1 is published and your Microsoft Entra ID application credentials are saved in GitHub Actions Secrets:
+- `MSSTORE_SELLER_ID`
+- `MSSTORE_TENANT_ID`
+- `MSSTORE_CLIENT_ID`
+- `MSSTORE_CLIENT_SECRET`
+
+Every time you bump `<Version>` in `SnapKit.csproj` and push a `v*` tag (for example `v0.5.2`), GitHub Actions automatically:
+1. Builds the GitHub Release zip (`release.yml`), and
+2. Builds the updated `.msix` and publishes it strictly to SnapKit's `MSSTORE_PRODUCT_ID` on the Microsoft Store (`store-msix.yml`).

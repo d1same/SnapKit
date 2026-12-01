@@ -15,4 +15,4 @@ SnapKit is designed to work **100% locally on your Windows device**.
 
 ## Contact
 
-For questions or privacy requests, open an issue at [https://github.com/d1same/SnapKit/issues](https://github.com/d1same/SnapKit/issues) or email `mhmobasheri@hotmail.com`.
+For questions or privacy requests, open an issue at [https://github.com/d1same/SnapKit/issues](https://github.com/d1same/SnapKit/issues).

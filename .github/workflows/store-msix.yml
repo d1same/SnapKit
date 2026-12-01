@@ -1,27 +1,33 @@
-name: Build Microsoft Store MSIX
+name: Build & Publish Microsoft Store MSIX
 
 on:
+  push:
+    tags:
+      - "v*"
   workflow_dispatch:
     inputs:
-      identity_name:
-        description: "Partner Center Package/Identity/Name (leave blank to use repo variable MSIX_IDENTITY_NAME)"
+      publish_to_store:
+        description: "Automatically publish the built MSIX to Microsoft Store (requires MSSTORE_CLIENT_ID & MSSTORE_CLIENT_SECRET)"
+        type: boolean
         required: false
-        default: ""
-      publisher:
-        description: "Partner Center Package/Identity/Publisher CN=... (leave blank to use repo variable MSIX_PUBLISHER)"
+        default: true
+      draft_only:
+        description: "Create/update a draft Store submission without committing it for certification (--noCommit)"
+        type: boolean
         required: false
-        default: ""
-      publisher_display_name:
-        description: "Partner Center PublisherDisplayName (leave blank to use repo variable MSIX_PUBLISHER_DISPLAY_NAME)"
-        required: false
-        default: ""
+        default: false
       display_name:
-        description: "Store Display Name (defaults to brand.name)"
+        description: "Store Display Name override (defaults to brand.name)"
+        type: string
         required: false
         default: ""
 
 permissions:
   contents: read
+
+concurrency:
+  group: store-msix-publish
+  cancel-in-progress: false
 
 jobs:
   msix:
@@ -39,10 +45,10 @@ jobs:
       - name: Build unsigned Store MSIX package
         shell: pwsh
         env:
-          INPUT_IDENTITY: ${{ inputs.identity_name }}
-          INPUT_PUBLISHER: ${{ inputs.publisher }}
-          INPUT_PUB_DISPLAY: ${{ inputs.publisher_display_name }}
           INPUT_DISPLAY: ${{ inputs.display_name }}
+          SEC_IDENTITY: ${{ secrets.MSIX_IDENTITY_NAME }}
+          SEC_PUBLISHER: ${{ secrets.MSIX_PUBLISHER }}
+          SEC_PUB_DISPLAY: ${{ secrets.MSIX_PUBLISHER_DISPLAY_NAME }}
           VAR_IDENTITY: ${{ vars.MSIX_IDENTITY_NAME }}
           VAR_PUBLISHER: ${{ vars.MSIX_PUBLISHER }}
           VAR_PUB_DISPLAY: ${{ vars.MSIX_PUBLISHER_DISPLAY_NAME }}
@@ -51,12 +57,12 @@ jobs:
 
           $brand = (Get-Content "brand.name" -Raw).Trim()
           $displayName = if ($env:INPUT_DISPLAY) { $env:INPUT_DISPLAY.Trim() } else { $brand }
-          $identity = if ($env:INPUT_IDENTITY) { $env:INPUT_IDENTITY.Trim() } else { $env:VAR_IDENTITY }
-          $publisher = if ($env:INPUT_PUBLISHER) { $env:INPUT_PUBLISHER.Trim() } else { $env:VAR_PUBLISHER }
-          $pubDisplay = if ($env:INPUT_PUB_DISPLAY) { $env:INPUT_PUB_DISPLAY.Trim() } else { $env:VAR_PUB_DISPLAY }
+          $identity = if ($env:SEC_IDENTITY) { $env:SEC_IDENTITY.Trim() } else { $env:VAR_IDENTITY }
+          $publisher = if ($env:SEC_PUBLISHER) { $env:SEC_PUBLISHER.Trim() } else { $env:VAR_PUBLISHER }
+          $pubDisplay = if ($env:SEC_PUB_DISPLAY) { $env:SEC_PUB_DISPLAY.Trim() } else { $env:VAR_PUB_DISPLAY }
 
           if ([string]::IsNullOrWhiteSpace($identity) -or [string]::IsNullOrWhiteSpace($publisher) -or [string]::IsNullOrWhiteSpace($pubDisplay)) {
-            throw "Missing Partner Center values! Provide identity_name, publisher (CN=...), and publisher_display_name as workflow inputs or GitHub repo variables (MSIX_IDENTITY_NAME, MSIX_PUBLISHER, MSIX_PUBLISHER_DISPLAY_NAME)."
+            throw "Missing Partner Center identity secrets! Configure MSIX_IDENTITY_NAME, MSIX_PUBLISHER, and MSIX_PUBLISHER_DISPLAY_NAME in GitHub Actions Secrets."
           }
 
           # Extract 3-part version from SnapKit.csproj and append .0 (Microsoft Store reserves the 4th segment).
@@ -104,3 +110,67 @@ jobs:
           name: SnapKit-Store-MSIX
           path: ${{ env.MSIX_FILE }}
           retention-days: 30
+
+      - name: Check Microsoft Store auto-publish readiness
+        id: store_check
+        shell: pwsh
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_PUBLISH: ${{ inputs.publish_to_store }}
+          MSSTORE_PRODUCT_ID: ${{ secrets.MSSTORE_PRODUCT_ID }}
+          MSSTORE_SELLER_ID: ${{ secrets.MSSTORE_SELLER_ID }}
+          MSSTORE_TENANT_ID: ${{ secrets.MSSTORE_TENANT_ID }}
+          MSSTORE_CLIENT_ID: ${{ secrets.MSSTORE_CLIENT_ID }}
+          MSSTORE_CLIENT_SECRET: ${{ secrets.MSSTORE_CLIENT_SECRET }}
+        run: |
+          $wantPublish = ($env:EVENT_NAME -eq "push") -or ($env:INPUT_PUBLISH -eq "true")
+          $hasCreds = -not (
+            [string]::IsNullOrWhiteSpace($env:MSSTORE_PRODUCT_ID) -or
+            [string]::IsNullOrWhiteSpace($env:MSSTORE_SELLER_ID) -or
+            [string]::IsNullOrWhiteSpace($env:MSSTORE_TENANT_ID) -or
+            [string]::IsNullOrWhiteSpace($env:MSSTORE_CLIENT_ID) -or
+            [string]::IsNullOrWhiteSpace($env:MSSTORE_CLIENT_SECRET)
+          )
+
+          if (-not $wantPublish) {
+            Write-Host "Store auto-publish disabled by workflow input; MSIX artifact uploaded only."
+            "ready=false" >> $env:GITHUB_OUTPUT
+          } elseif (-not $hasCreds) {
+            Write-Host "Skipping Microsoft Store auto-publish: set MSSTORE_PRODUCT_ID, MSSTORE_SELLER_ID, MSSTORE_TENANT_ID, MSSTORE_CLIENT_ID, and MSSTORE_CLIENT_SECRET in GitHub Actions Secrets to enable."
+            "ready=false" >> $env:GITHUB_OUTPUT
+          } else {
+            Write-Host "Microsoft Store auto-publish credentials detected; proceeding to publish SnapKit."
+            "ready=true" >> $env:GITHUB_OUTPUT
+          }
+
+      - name: Set up Microsoft Store Developer CLI
+        if: steps.store_check.outputs.ready == 'true'
+        uses: microsoft/microsoft-store-apppublisher@v1.4
+
+      - name: Publish MSIX to Microsoft Store (SnapKit only)
+        if: steps.store_check.outputs.ready == 'true'
+        shell: pwsh
+        env:
+          MSSTORE_PRODUCT_ID: ${{ secrets.MSSTORE_PRODUCT_ID }}
+          MSSTORE_SELLER_ID: ${{ secrets.MSSTORE_SELLER_ID }}
+          MSSTORE_TENANT_ID: ${{ secrets.MSSTORE_TENANT_ID }}
+          MSSTORE_CLIENT_ID: ${{ secrets.MSSTORE_CLIENT_ID }}
+          MSSTORE_CLIENT_SECRET: ${{ secrets.MSSTORE_CLIENT_SECRET }}
+          DRAFT_ONLY: ${{ inputs.draft_only }}
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          msstore reconfigure `
+            --tenantId $env:MSSTORE_TENANT_ID `
+            --sellerId $env:MSSTORE_SELLER_ID `
+            --clientId $env:MSSTORE_CLIENT_ID `
+            --clientSecret $env:MSSTORE_CLIENT_SECRET
+          if ($LASTEXITCODE -ne 0) { throw "msstore reconfigure failed with exit code $LASTEXITCODE" }
+
+          $publishArgs = @("publish", $env:MSIX_FILE, "--appId", $env:MSSTORE_PRODUCT_ID)
+          if ($env:DRAFT_ONLY -eq "true") {
+            $publishArgs += "--noCommit"
+          }
+
+          & msstore @publishArgs
+          if ($LASTEXITCODE -ne 0) { throw "msstore publish failed with exit code $LASTEXITCODE" }

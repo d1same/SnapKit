@@ -4,4 +4,7 @@ obj/
 *.user
 TestResults/
 publish/
+msix_stage/
+*.msix
+*.msixupload
 *.DotSettings.user
