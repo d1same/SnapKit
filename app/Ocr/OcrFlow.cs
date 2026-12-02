@@ -34,21 +34,17 @@ internal static class OcrFlow
 
     private static async Task Finish(PixelBuffer snapshot, Action<string>? status, Window? owner, Func<bool>? closeOnClickAway)
     {
+        using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(25));
         try
         {
-            var work = OcrClient.RecognizeAsync(snapshot);
-            var finished = await Task.WhenAny(work, Task.Delay(TimeSpan.FromSeconds(25)));
-            if (finished != work)
-            {
-                _ = work.ContinueWith(
-                    task => _ = task.Exception,
-                    CancellationToken.None,
-                    TaskContinuationOptions.OnlyOnFaulted,
-                    TaskScheduler.Default);
-                throw new TimeoutException("OCR took too long. You can keep editing.");
-            }
-            var page = await work;
+            // Pass takeOwnership: false because OcrSelectWindow also needs snapshot intact,
+            // while OcrClient avoids 2 extra WinRT copies internally.
+            var page = await OcrClient.RecognizeAsync(snapshot, timeoutCts.Token, takeOwnership: false);
             Present(owner, snapshot, page, null, status, closeOnClickAway);
+        }
+        catch (OperationCanceledException)
+        {
+            Present(owner, snapshot, null, "OCR took too long. You can keep editing.", status, closeOnClickAway);
         }
         catch (Exception ex)
         {
@@ -67,20 +63,26 @@ internal static class OcrFlow
         {
             Unstick(owner);
             status?.Invoke(error ?? (page == null || page.Words.Count == 0 ? "No text found" : "Drag across the words you want."));
+            IDisposable? pause = null;
             try
             {
                 Window window = error != null || page == null
                     ? new OcrWindow("", error ?? "OCR failed.")
                     : new OcrSelectWindow(image, page);
                 ClickAway.Attach(window, window.Close, closeOnClickAway ?? (() => false));
-                var pause = owner == null ? null : ClickAway.Pause(owner);
+                pause = owner == null ? null : ClickAway.Pause(owner);
                 if (pause != null)
-                    window.Closed += (_, _) => pause.Dispose();
+                {
+                    var capturedPause = pause;
+                    window.Closed += (_, _) => capturedPause.Dispose();
+                }
                 window.Show();
                 window.Activate();
+                pause = null; // owned by window.Closed now
             }
             catch (Exception ex)
             {
+                pause?.Dispose();
                 status?.Invoke(ex.Message);
             }
         }
@@ -94,15 +96,24 @@ internal static class OcrFlow
 
     private static void Unstick(Window? owner)
     {
-        try
+        void Work()
         {
-            Mouse.Capture(null);
-            if (owner != null)
-                owner.IsEnabled = true;
+            try
+            {
+                Mouse.Capture(null);
+                if (owner != null)
+                    owner.IsEnabled = true;
+            }
+            catch
+            {
+                // Input is already free.
+            }
         }
-        catch
-        {
-            // Input is already free.
-        }
+
+        var dispatcher = owner?.Dispatcher ?? Application.Current?.Dispatcher;
+        if (dispatcher == null || dispatcher.CheckAccess())
+            Work();
+        else
+            dispatcher.BeginInvoke(Work);
     }
 }

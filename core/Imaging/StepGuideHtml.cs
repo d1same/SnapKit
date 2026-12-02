@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Text;
 
@@ -20,7 +21,7 @@ public static class StepGuideHtml
         string muted = darkTheme ? "#8A8A8A" : "#64748B";
         string safeTitle = WebUtility.HtmlEncode(string.IsNullOrWhiteSpace(title) ? "Step-by-Step Guide" : title.Trim());
 
-        var sb = new StringBuilder();
+        var sb = new StringBuilder(EstimateCapacity(steps, 1024));
         sb.AppendLine("<!DOCTYPE html>");
         sb.AppendLine("<html><head><meta charset=\"utf-8\">");
         sb.AppendLine($"<title>{safeTitle}</title>");
@@ -65,7 +66,7 @@ public static class StepGuideHtml
     /// </summary>
     public static string BuildClipboardCfHtml(string title, IReadOnlyList<StepGuideExportItem> steps, bool darkTheme = false)
     {
-        var body = new StringBuilder();
+        var body = new StringBuilder(EstimateCapacity(steps, 512));
         string ink = darkTheme ? "#F2F2F2" : "#0F172A";
         string border = darkTheme ? "#2E2E2E" : "#E2E8F0";
         string safeTitle = WebUtility.HtmlEncode(string.IsNullOrWhiteSpace(title) ? "Step-by-Step Guide" : title.Trim());
@@ -92,7 +93,7 @@ public static class StepGuideHtml
         const string suffix = "<!--EndFragment--></body></html>";
 
         string fragment = body.ToString();
-        int headerLen = Encoding.UTF8.GetByteCount(string.Format(headerTemplate, 0, 0, 0, 0));
+        int headerLen = Encoding.UTF8.GetByteCount(string.Format(CultureInfo.InvariantCulture, headerTemplate, 0, 0, 0, 0));
         int prefixLen = Encoding.UTF8.GetByteCount(prefix);
         int fragLen = Encoding.UTF8.GetByteCount(fragment);
         int suffixLen = Encoding.UTF8.GetByteCount(suffix);
@@ -102,6 +103,14 @@ public static class StepGuideHtml
         int endFragment = startFragment + fragLen;
         int endHtml = endFragment + suffixLen;
 
-        return string.Format(headerTemplate, startHtml, endHtml, startFragment, endFragment) + prefix + fragment + suffix;
+        return string.Format(CultureInfo.InvariantCulture, headerTemplate, startHtml, endHtml, startFragment, endFragment) + prefix + fragment + suffix;
+    }
+
+    private static int EstimateCapacity(IReadOnlyList<StepGuideExportItem> steps, int overhead)
+    {
+        long total = overhead;
+        for (int i = 0; i < steps.Count; i++)
+            total += (long)steps[i].PngBytes.Length * 4 / 3 + 320;
+        return (int)Math.Min(total, int.MaxValue / 4);
     }
 }

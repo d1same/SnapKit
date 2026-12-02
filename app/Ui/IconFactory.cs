@@ -8,7 +8,7 @@ internal static class IconFactory
 {
     public static Icon Load()
     {
-        var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("SnapKit.Assets.snapkit.ico");
+        using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("SnapKit.Assets.snapkit.ico");
         if (stream != null)
             return new Icon(stream);
         using var bitmap = new Bitmap(32, 32);

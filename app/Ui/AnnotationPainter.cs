@@ -121,6 +121,9 @@ internal static class AnnotationPainter
             dc.DrawRectangle(fill, pen, rect);
     }
 
+    private static readonly Typeface RegularTypeface = new(Palette.Font, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
+    private static readonly Typeface SemiBoldTypeface = new(Palette.Font, FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
+
     public static void DrawSpotlight(DrawingContext dc, ShotDocument document, Annotation? draft)
     {
         Annotation? spot = draft is { Kind: AnnotationKind.Spotlight, Points.Count: >= 2 }
@@ -132,7 +135,19 @@ internal static class AnnotationPainter
         if (hole.Width < 2 || hole.Height < 2)
             return;
         var view = new Rect(document.View.X, document.View.Y, document.View.Width, document.View.Height);
-        var dim = new CombinedGeometry(GeometryCombineMode.Exclude, new RectangleGeometry(view), new RectangleGeometry(hole));
+        var dim = new StreamGeometry { FillRule = FillRule.EvenOdd };
+        using (var ctx = dim.Open())
+        {
+            ctx.BeginFigure(view.TopLeft, isFilled: true, isClosed: true);
+            ctx.LineTo(view.TopRight, false, false);
+            ctx.LineTo(view.BottomRight, false, false);
+            ctx.LineTo(view.BottomLeft, false, false);
+            ctx.BeginFigure(hole.TopLeft, isFilled: true, isClosed: true);
+            ctx.LineTo(hole.TopRight, false, false);
+            ctx.LineTo(hole.BottomRight, false, false);
+            ctx.LineTo(hole.BottomLeft, false, false);
+        }
+        dim.Freeze();
         dc.DrawGeometry(Palette.Brush(spot.ColorHex, 0x8C), null, dim);
     }
 
@@ -263,7 +278,7 @@ internal static class AnnotationPainter
             value,
             CultureInfo.CurrentUICulture,
             FlowDirection.LeftToRight,
-            new Typeface(Palette.Font, FontStyles.Normal, bold ? FontWeights.SemiBold : FontWeights.Normal, FontStretches.Normal),
+            bold ? SemiBoldTypeface : RegularTypeface,
             Math.Max(8, size),
             brush,
             1.0)

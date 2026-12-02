@@ -5,10 +5,14 @@ namespace SnapKit;
 
 internal static class BitmapConvert
 {
-    public static BitmapSource ToBitmapSource(PixelBuffer buffer)
+    public static BitmapSource ToBitmapSource(PixelBuffer buffer, bool clonePixels = true)
     {
-        var copy = new byte[buffer.Width * buffer.Height * 4];
-        Buffer.BlockCopy(buffer.Pixels, 0, copy, 0, copy.Length);
+        byte[] data = buffer.Pixels;
+        if (clonePixels)
+        {
+            data = new byte[buffer.Width * buffer.Height * 4];
+            Buffer.BlockCopy(buffer.Pixels, 0, data, 0, data.Length);
+        }
         var source = BitmapSource.Create(
             buffer.Width,
             buffer.Height,
@@ -16,7 +20,7 @@ internal static class BitmapConvert
             96,
             PixelFormats.Bgra32,
             null,
-            copy,
+            data,
             buffer.Stride);
         source.Freeze();
         return source;
@@ -24,11 +28,13 @@ internal static class BitmapConvert
 
     public static PixelBuffer ToPixelBuffer(BitmapSource source)
     {
-        var converted = new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0);
-        int width = converted.PixelWidth;
-        int height = converted.PixelHeight;
+        BitmapSource bgra = source.Format == PixelFormats.Bgra32
+            ? source
+            : new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0);
+        int width = bgra.PixelWidth;
+        int height = bgra.PixelHeight;
         var pixels = new byte[width * height * 4];
-        converted.CopyPixels(pixels, width * 4, 0);
+        bgra.CopyPixels(pixels, width * 4, 0);
         var buffer = new PixelBuffer(width, height, pixels);
         buffer.ForceOpaque();
         return buffer;

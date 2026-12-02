@@ -70,9 +70,9 @@ public sealed class HotkeyGesture
 
 public static class HotkeyFormatter
 {
-    public static string Format(HotkeyGesture gesture)
+    public static string Format(HotkeyGesture? gesture)
     {
-        if (gesture.VirtualKey == 0)
+        if (gesture == null || gesture.VirtualKey == 0)
             return "None";
         var parts = new List<string>(5);
         if (gesture.Ctrl) parts.Add("Ctrl");
@@ -115,6 +115,22 @@ public static class HotkeyFormatter
             0x91 => "ScrollLock",
             0x13 => "Pause",
             0x90 => "NumLock",
+            0x6A => "Num*",
+            0x6B => "Num+",
+            0x6D => "Num-",
+            0x6E => "Num.",
+            0x6F => "Num/",
+            0xBA => ";",
+            0xBB => "=",
+            0xBC => ",",
+            0xBD => "-",
+            0xBE => ".",
+            0xBF => "/",
+            0xC0 => "`",
+            0xDB => "[",
+            0xDC => "\\",
+            0xDD => "]",
+            0xDE => "'",
             _ => "VK" + virtualKey.ToString("X")
         };
     }

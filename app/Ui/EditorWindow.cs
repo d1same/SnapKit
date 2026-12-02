@@ -7,14 +7,33 @@ namespace SnapKit;
 
 internal sealed class EditorWindow : Window
 {
+    private static readonly System.Windows.Media.Effects.DropShadowEffect CleanBackdropShadow = FreezeShadow(0.18);
+    private static readonly System.Windows.Media.Effects.DropShadowEffect DarkBackdropShadow = FreezeShadow(0.45);
+
     private readonly EditorSession _session;
     private readonly ShotSurface _surface;
     private readonly Border _backdropFrame;
     private readonly Border _shotCard;
     private readonly ToolbarView _toolbar;
     private readonly ScrollViewer _scroller;
+    private readonly Action _docChangedHandler;
+    private readonly Action _deliveredHandler;
     private double _dipPerPixel = 1;
     private bool _discard;
+    private bool _closed;
+
+    private static System.Windows.Media.Effects.DropShadowEffect FreezeShadow(double opacity)
+    {
+        var effect = new System.Windows.Media.Effects.DropShadowEffect
+        {
+            BlurRadius = 18,
+            ShadowDepth = 6,
+            Opacity = opacity,
+            Color = Colors.Black
+        };
+        effect.Freeze();
+        return effect;
+    }
 
     private EditorWindow(EditorSession session)
     {
@@ -69,6 +88,17 @@ internal sealed class EditorWindow : Window
             }
         };
 
+        _docChangedHandler = () =>
+        {
+            if (!_closed)
+                Dispatcher.BeginInvoke(Apply);
+        };
+        _deliveredHandler = () =>
+        {
+            if (!_closed)
+                Dispatcher.BeginInvoke(Discard);
+        };
+
         Wire();
         SourceInitialized += (_, _) => WindowChrome.UseDarkTitle(this);
         Loaded += (_, _) => Dispatcher.BeginInvoke(FitInitial, System.Windows.Threading.DispatcherPriority.ContextIdle);
@@ -82,10 +112,16 @@ internal sealed class EditorWindow : Window
             zoomReset: Fit,
             zoomActual: ZoomActual);
         ClickAway.Attach(this, Discard, () => _session.State.Settings.CloseOnClickAway);
-        _session.Delivered += () => Dispatcher.BeginInvoke(Discard);
+        _session.Delivered += _deliveredHandler;
         PreviewMouseWheel += OnWheel;
         Closed += (_, _) =>
         {
+            _closed = true;
+            _session.Changed -= Apply;
+            _session.Delivered -= _deliveredHandler;
+            _session.Document.Changed -= _docChangedHandler;
+            _session.Dispose();
+            _surface.Detach();
             if (!_discard)
             {
                 try { _session.Remember(); } catch { /* keep the earlier copy */ }
@@ -180,7 +216,7 @@ internal sealed class EditorWindow : Window
         _toolbar.FitClicked += Fit;
         _toolbar.ZoomInClicked += () => StepZoom(1.15);
         _toolbar.ZoomOutClicked += () => StepZoom(1.0 / 1.15);
-        _session.Document.Changed += () => Dispatcher.BeginInvoke(Apply);
+        _session.Document.Changed += _docChangedHandler;
     }
 
     private void RunOcr()
@@ -191,6 +227,8 @@ internal sealed class EditorWindow : Window
 
     private void Apply()
     {
+        if (_closed)
+            return;
         _surface.Tool = _session.Tool;
         _surface.ColorHex = _session.ColorHex;
         _surface.RedactColorHex = _session.RedactColorHex;
@@ -228,13 +266,7 @@ internal sealed class EditorWindow : Window
         _shotCard.CornerRadius = new CornerRadius(metrics.CornerRadius / scale);
         _shotCard.BorderBrush = border;
         _shotCard.BorderThickness = new Thickness(1);
-        _shotCard.Effect = new System.Windows.Media.Effects.DropShadowEffect
-        {
-            BlurRadius = 18,
-            ShadowDepth = 6,
-            Opacity = preset == BackdropPreset.Clean ? 0.18 : 0.45,
-            Color = Colors.Black
-        };
+        _shotCard.Effect = preset == BackdropPreset.Clean ? CleanBackdropShadow : DarkBackdropShadow;
     }
 
     private double CurrentDpi()

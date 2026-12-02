@@ -154,15 +154,18 @@ internal sealed class PinnedWindow : Window
             }
         };
 
-        double width = image.PixelWidth;
-        double height = image.PixelHeight;
-        double maxW = SystemParameters.WorkArea.Width * 0.72;
-        double maxH = SystemParameters.WorkArea.Height * 0.72;
+        var monitor = MonitorQuery.UnderCursor();
+        double dpiScale = monitor.Scale <= 0 ? 1 : monitor.Scale;
+        double width = image.PixelWidth / dpiScale;
+        double height = image.PixelHeight / dpiScale;
+        double maxW = (monitor.Width / dpiScale) * 0.72;
+        double maxH = (monitor.Height / dpiScale) * 0.72;
         double scale = Math.Min(1, Math.Min(maxW / Math.Max(1, width), maxH / Math.Max(1, height)));
         _defaultWidth = Math.Max(96, width * scale);
         _defaultHeight = Math.Max(56, height * scale);
         Width = _defaultWidth;
         Height = _defaultHeight;
+        Closed += (_, _) => _toastTimer.Stop();
 
         MouseLeftButtonDown += (_, e) =>
         {
@@ -260,13 +263,31 @@ internal sealed class PinnedWindow : Window
 
         double centerX = Left + Width / 2;
         double centerY = Top + Height / 2;
-        Width = clampedW;
-        Height = clampedH;
-        Left = centerX - Width / 2;
-        Top = centerY - Height / 2;
+        double nextLeft = centerX - clampedW / 2;
+        double nextTop = centerY - clampedH / 2;
+        ApplyBoundsAtomically(nextLeft, nextTop, clampedW, clampedH);
 
         double pct = Math.Round((Width / Math.Max(1, _image.PixelWidth)) * 100);
         ShowToast($"{Math.Round(Width)} × {Math.Round(Height)} · {pct:0}%");
+    }
+
+    private void ApplyBoundsAtomically(double leftDip, double topDip, double widthDip, double heightDip)
+    {
+        var source = PresentationSource.FromVisual(this);
+        if (source?.CompositionTarget != null)
+        {
+            var m = source.CompositionTarget.TransformToDevice;
+            int px = (int)Math.Round(leftDip * m.M11);
+            int py = (int)Math.Round(topDip * m.M22);
+            int pw = Math.Max(1, (int)Math.Round(widthDip * m.M11));
+            int ph = Math.Max(1, (int)Math.Round(heightDip * m.M22));
+            WindowChrome.Place(this, px, py, pw, ph, m.M11, topmost: Topmost, activate: false, inTaskbar: ShowInTaskbar);
+            return;
+        }
+        Width = widthDip;
+        Height = heightDip;
+        Left = leftDip;
+        Top = topDip;
     }
 
     private void SetOpacity(double value)

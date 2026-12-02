@@ -367,6 +367,16 @@ internal sealed class StepGuideWindow : Window
         _status.Text = $"{_steps.Count} {(_steps.Count == 1 ? "step" : "steps")} remaining.";
     }
 
+    private static readonly Pen RingPen = CreateFrozenPen(Palette.Brush("#FF3B30"), 2.5);
+    private static readonly Pen BadgePen = CreateFrozenPen(Brushes.White, 2);
+
+    private static Pen CreateFrozenPen(Brush brush, double thickness)
+    {
+        var pen = new Pen(brush, thickness);
+        pen.Freeze();
+        return pen;
+    }
+
     private static BitmapSource RenderStepBitmap(CapturedStep step, int number)
     {
         var baseImg = BitmapConvert.ToBitmapSource(step.Image);
@@ -380,14 +390,14 @@ internal sealed class StepGuideWindow : Window
 
             // Translucent warm highlight ring right where the tech clicked
             var pt = new Point(step.ClickX, step.ClickY);
-            dc.DrawEllipse(Palette.Freeze(0xFF, 0x3B, 0x30, 0x38), new Pen(Palette.Brush("#FF3B30"), 2.5), pt, 22, 22);
+            dc.DrawEllipse(Palette.Freeze(0xFF, 0x3B, 0x30, 0x38), RingPen, pt, 22, 22);
 
             // Crisp numbered badge slightly offset so it never covers the clicked button itself
             double bx = Math.Clamp(step.ClickX + 26, 20, Math.Max(20, w - 20));
             double by = Math.Clamp(step.ClickY - 24, 20, Math.Max(20, h - 20));
             var badgeCenter = new Point(bx, by);
             dc.DrawEllipse(Palette.Freeze(0, 0, 0, 0x60), null, new Point(bx + 1, by + 2), 16, 16);
-            dc.DrawEllipse(Palette.Brush("#FF3B30"), new Pen(Brushes.White, 2), badgeCenter, 15, 15);
+            dc.DrawEllipse(Palette.Brush("#FF3B30"), BadgePen, badgeCenter, 15, 15);
             var ft = new FormattedText(
                 number.ToString(),
                 CultureInfo.CurrentCulture,
@@ -582,11 +592,19 @@ internal sealed class StepGuideWindow : Window
     {
         if (_steps.Count == 0)
             return;
-        var img = RenderCombinedVerticalImage();
-        if (ImageFile.Save(img, this))
+        try
         {
-            _status.Foreground = Palette.Copied;
-            _status.Text = "Saved step-by-step PNG!";
+            var img = RenderCombinedVerticalImage();
+            if (ImageFile.Save(img, this))
+            {
+                _status.Foreground = Palette.Copied;
+                _status.Text = "Saved step-by-step PNG!";
+            }
+        }
+        catch (Exception ex)
+        {
+            _status.Foreground = Palette.Warning;
+            _status.Text = "Save failed: " + ex.Message;
         }
     }
 
@@ -594,6 +612,7 @@ internal sealed class StepGuideWindow : Window
     {
         if (_steps.Count == 0)
             return;
+        using var suspendTopmost = WindowChrome.SuspendTopmost(this);
         var dialog = new SaveFileDialog
         {
             Title = "Save Step-by-Step Guide (HTML)",

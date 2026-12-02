@@ -9,8 +9,12 @@ namespace SnapKit;
 /// </summary>
 internal sealed class WasapiCapture : IDisposable
 {
+    private const int RingCapacity = AudioMixer.BytesPerSecond * 2;
     private readonly object _lock = new();
-    private readonly List<byte> _queue = new(AudioMixer.BytesPerSecond);
+    private readonly byte[] _ring = new byte[RingCapacity];
+    private byte[] _pumpScratch = new byte[AudioMixer.BytesPerSecond / 4];
+    private int _head;
+    private int _count;
     private IAudioClient? _client;
     private IAudioCaptureClient? _capture;
     private bool _running;
@@ -29,6 +33,8 @@ internal sealed class WasapiCapture : IDisposable
         error = null;
         IMMDeviceEnumerator? enumerator = null;
         IMMDevice? device = null;
+        object? clientObj = null;
+        object? captureObj = null;
         IAudioClient? client = null;
         IAudioCaptureClient? capture = null;
         IntPtr formatPtr = IntPtr.Zero;
@@ -61,13 +67,14 @@ internal sealed class WasapiCapture : IDisposable
             }
 
             Guid iidClient = new("1CB9AD4C-DBFA-4c32-B178-C2F568A703B2");
-            hr = device.Activate(ref iidClient, 0x17, IntPtr.Zero, out object clientObj);
-            if (hr < 0)
+            hr = device.Activate(ref iidClient, 0x17, IntPtr.Zero, out clientObj);
+            if (hr < 0 || clientObj == null)
             {
                 error = "Could not activate audio client.";
                 return null;
             }
             client = (IAudioClient)clientObj;
+            clientObj = null;
 
             var format = new WaveFormatEx
             {
@@ -97,14 +104,15 @@ internal sealed class WasapiCapture : IDisposable
             }
 
             Guid iidCapture = new("C8ADBD64-E71E-48a0-A4DE-185C395CD317");
-            hr = client.GetService(ref iidCapture, out object captureObj);
-            if (hr < 0)
+            hr = client.GetService(ref iidCapture, out captureObj);
+            if (hr < 0 || captureObj == null)
             {
                 error = "Could not acquire WASAPI capture service.";
                 ReleaseCom(client);
                 return null;
             }
             capture = (IAudioCaptureClient)captureObj;
+            captureObj = null;
 
             var instance = new WasapiCapture(client, capture);
             client = null;
@@ -114,7 +122,9 @@ internal sealed class WasapiCapture : IDisposable
         catch (Exception ex)
         {
             error = ex.Message;
+            ReleaseCom(captureObj);
             ReleaseCom(capture);
+            ReleaseCom(clientObj);
             ReleaseCom(client);
             return null;
         }
@@ -137,65 +147,117 @@ internal sealed class WasapiCapture : IDisposable
 
     public void Pump()
     {
-        if (!_running || _capture == null)
-            return;
-        try
+        lock (_lock)
         {
-            while (_capture.GetNextPacketSize(out uint packetFrames) >= 0 && packetFrames > 0)
+            if (!_running || _capture == null)
+                return;
+            try
             {
-                if (_capture.GetBuffer(out IntPtr data, out uint frames, out uint flags, out _, out _) < 0)
-                    break;
-                try
+                while (_capture.GetNextPacketSize(out uint packetFrames) >= 0 && packetFrames > 0)
                 {
-                    int byteCount = (int)frames * AudioMixer.BlockAlign;
-                    if (byteCount > 0)
+                    if (_capture.GetBuffer(out IntPtr data, out uint frames, out uint flags, out _, out _) < 0)
+                        break;
+                    try
                     {
-                        var chunk = new byte[byteCount];
-                        bool silent = (flags & 0x2u) != 0; // AUDCLNT_BUFFERFLAGS_SILENT
-                        if (!silent && data != IntPtr.Zero)
+                        int byteCount = (int)frames * AudioMixer.BlockAlign;
+                        if (byteCount > 0)
                         {
-                            Marshal.Copy(data, chunk, 0, byteCount);
-                            int peak = 0;
-                            for (int i = 0; i + 1 < byteCount; i += 8)
+                            if (_pumpScratch.Length < byteCount)
+                                _pumpScratch = new byte[byteCount];
+                            bool silent = (flags & 0x2u) != 0; // AUDCLNT_BUFFERFLAGS_SILENT
+                            if (!silent && data != IntPtr.Zero)
                             {
-                                short sample = (short)(chunk[i] | (chunk[i + 1] << 8));
-                                int mag = sample == short.MinValue ? 32767 : Math.Abs(sample);
-                                if (mag > peak) peak = mag;
+                                Marshal.Copy(data, _pumpScratch, 0, byteCount);
+                                int peak = 0;
+                                // Sample BOTH left and right channels so mono mics on Ch 2 also register.
+                                for (int i = 0; i + 3 < byteCount; i += 4)
+                                {
+                                    short sL = (short)(_pumpScratch[i] | (_pumpScratch[i + 1] << 8));
+                                    short sR = (short)(_pumpScratch[i + 2] | (_pumpScratch[i + 3] << 8));
+                                    int magL = sL == short.MinValue ? 32767 : Math.Abs(sL);
+                                    int magR = sR == short.MinValue ? 32767 : Math.Abs(sR);
+                                    int mag = Math.Max(magL, magR);
+                                    if (mag > peak) peak = mag;
+                                }
+                                float norm = Math.Clamp(peak / 24000f, 0f, 1f);
+                                float prev = Volatile.Read(ref _level);
+                                Volatile.Write(ref _level, Math.Max(norm, prev * 0.65f));
+                                RingWrite(_pumpScratch, byteCount);
                             }
-                            float norm = Math.Clamp(peak / 24000f, 0f, 1f);
-                            float prev = Volatile.Read(ref _level);
-                            Volatile.Write(ref _level, Math.Max(norm, prev * 0.65f));
-                        }
-                        else
-                        {
-                            Volatile.Write(ref _level, Volatile.Read(ref _level) * 0.5f);
-                        }
-                        lock (_lock)
-                        {
-                            // Prevent unbounded lag if writer falls behind
-                            if (_queue.Count > AudioMixer.BytesPerSecond * 2)
-                                _queue.RemoveRange(0, _queue.Count - AudioMixer.BytesPerSecond);
-                            _queue.AddRange(chunk);
+                            else
+                            {
+                                Volatile.Write(ref _level, Volatile.Read(ref _level) * 0.5f);
+                                RingWriteZeros(byteCount);
+                            }
                         }
                     }
-                }
-                finally
-                {
-                    _capture.ReleaseBuffer(frames);
+                    finally
+                    {
+                        _capture.ReleaseBuffer(frames);
+                    }
                 }
             }
+            catch
+            {
+                // Device unplugged or endpoint changed; return silence cleanly.
+            }
         }
-        catch
+    }
+
+    private void RingWrite(byte[] src, int len)
+    {
+        if (len >= RingCapacity)
         {
-            // Device unplugged or endpoint changed; return silence cleanly.
+            Buffer.BlockCopy(src, len - RingCapacity, _ring, 0, RingCapacity);
+            _head = 0;
+            _count = RingCapacity;
+            return;
         }
+        int overflow = _count + len - RingCapacity;
+        if (overflow > 0)
+        {
+            _head = (_head + overflow) % RingCapacity;
+            _count -= overflow;
+        }
+        int tail = (_head + _count) % RingCapacity;
+        int first = Math.Min(len, RingCapacity - tail);
+        Buffer.BlockCopy(src, 0, _ring, tail, first);
+        if (len > first)
+            Buffer.BlockCopy(src, first, _ring, 0, len - first);
+        _count += len;
+    }
+
+    private void RingWriteZeros(int len)
+    {
+        if (len >= RingCapacity)
+        {
+            Array.Clear(_ring, 0, RingCapacity);
+            _head = 0;
+            _count = RingCapacity;
+            return;
+        }
+        int overflow = _count + len - RingCapacity;
+        if (overflow > 0)
+        {
+            _head = (_head + overflow) % RingCapacity;
+            _count -= overflow;
+        }
+        int tail = (_head + _count) % RingCapacity;
+        int first = Math.Min(len, RingCapacity - tail);
+        Array.Clear(_ring, tail, first);
+        if (len > first)
+            Array.Clear(_ring, 0, len - first);
+        _count += len;
     }
 
     public void DiscardPending()
     {
         Pump();
         lock (_lock)
-            _queue.Clear();
+        {
+            _head = 0;
+            _count = 0;
+        }
     }
 
     public byte[] ReadChunk(int maxBytes)
@@ -203,26 +265,34 @@ internal sealed class WasapiCapture : IDisposable
         Pump();
         lock (_lock)
         {
-            int take = Math.Min(_queue.Count, (maxBytes / AudioMixer.BlockAlign) * AudioMixer.BlockAlign);
+            int take = Math.Min(_count, (maxBytes / AudioMixer.BlockAlign) * AudioMixer.BlockAlign);
             if (take <= 0)
                 return Array.Empty<byte>();
-            var slice = _queue.GetRange(0, take).ToArray();
-            _queue.RemoveRange(0, take);
+            var slice = new byte[take];
+            int first = Math.Min(take, RingCapacity - _head);
+            Buffer.BlockCopy(_ring, _head, slice, 0, first);
+            if (take > first)
+                Buffer.BlockCopy(_ring, 0, slice, first, take - first);
+            _head = (_head + take) % RingCapacity;
+            _count -= take;
             return slice;
         }
     }
 
     public void Dispose()
     {
-        if (_running && _client != null)
+        lock (_lock)
         {
-            try { _client.Stop(); } catch { /* ignore */ }
-            _running = false;
+            if (_running && _client != null)
+            {
+                try { _client.Stop(); } catch { /* ignore */ }
+                _running = false;
+            }
+            ReleaseCom(_capture);
+            ReleaseCom(_client);
+            _capture = null;
+            _client = null;
         }
-        ReleaseCom(_capture);
-        ReleaseCom(_client);
-        _capture = null;
-        _client = null;
     }
 
     private static void ReleaseCom(object? obj)

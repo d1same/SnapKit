@@ -62,7 +62,9 @@ public sealed class TimedAnnotation
 /// </summary>
 public sealed class VideoAnnotationTrack
 {
-    private readonly Stack<TrackSnapshot> _undo = new();
+    private const int MaxUndoDepth = 64;
+
+    private readonly LinkedList<TrackSnapshot> _undo = new();
     private readonly Stack<TrackSnapshot> _redo = new();
     private List<TimedAnnotation> _items = new();
 
@@ -103,10 +105,17 @@ public sealed class VideoAnnotationTrack
         Commit(() =>
         {
             var copy = annotation.Clone();
-            if (copy.Kind == AnnotationKind.Number && copy.Number <= 0)
+            if (copy.Kind == AnnotationKind.Number)
             {
-                copy.Number = NextStepNumber;
-                NextStepNumber++;
+                if (copy.Number <= 0)
+                {
+                    copy.Number = NextStepNumber;
+                    NextStepNumber++;
+                }
+                else
+                {
+                    NextStepNumber = Math.Max(NextStepNumber, copy.Number + 1);
+                }
             }
             created = new TimedAnnotation
             {
@@ -142,7 +151,12 @@ public sealed class VideoAnnotationTrack
         });
     }
 
-    public void ResetStepNumbers() => NextStepNumber = 1;
+    public void ResetStepNumbers()
+    {
+        if (NextStepNumber == 1)
+            return;
+        Commit(() => NextStepNumber = 1);
+    }
 
     public bool UpdateTiming(Guid id, double startSeconds, double endSeconds)
     {
@@ -251,7 +265,9 @@ public sealed class VideoAnnotationTrack
         if (_undo.Count == 0)
             return false;
         _redo.Push(Capture());
-        Restore(_undo.Pop());
+        var snap = _undo.Last!.Value;
+        _undo.RemoveLast();
+        Restore(snap);
         Changed?.Invoke();
         return true;
     }
@@ -260,7 +276,7 @@ public sealed class VideoAnnotationTrack
     {
         if (_redo.Count == 0)
             return false;
-        _undo.Push(Capture());
+        PushUndo(Capture());
         Restore(_redo.Pop());
         Changed?.Invoke();
         return true;
@@ -326,10 +342,17 @@ public sealed class VideoAnnotationTrack
 
     private void Commit(Action mutate)
     {
-        _undo.Push(Capture());
+        PushUndo(Capture());
         _redo.Clear();
         mutate();
         Changed?.Invoke();
+    }
+
+    private void PushUndo(TrackSnapshot snap)
+    {
+        _undo.AddLast(snap);
+        while (_undo.Count > MaxUndoDepth)
+            _undo.RemoveFirst();
     }
 
     private TrackSnapshot Capture() => new()
@@ -342,7 +365,7 @@ public sealed class VideoAnnotationTrack
 
     private void Restore(TrackSnapshot snap)
     {
-        _items = snap.Items.Select(i => i.Clone()).ToList();
+        _items = snap.Items;
         TrimStartSeconds = snap.TrimStart;
         TrimEndSeconds = snap.TrimEnd;
         NextStepNumber = snap.NextStep;

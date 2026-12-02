@@ -19,26 +19,154 @@ internal sealed class SnapTarget
 }
 
 /// <summary>
+/// Immutable Z-ordered snapshot of visible top-level windows and their content panes captured once
+/// when an overlay opens. Enables microsecond in-memory hit-testing during MouseMove with zero
+/// Win32 EnumWindows or cross-process DWM IPC calls.
+/// </summary>
+internal sealed class WindowSnapshot
+{
+    internal sealed class Entry
+    {
+        public TopWindow Window { get; init; } = null!;
+        public List<ChildEntry> Children { get; init; } = new();
+    }
+
+    internal sealed class ChildEntry
+    {
+        public NativeMethods.Rect Bounds { get; init; }
+        public string ClassName { get; init; } = "";
+    }
+
+    private readonly List<Entry> _entries;
+
+    internal WindowSnapshot(List<Entry> entries) => _entries = entries;
+
+    public TopWindow? TopWindowAt(int x, int y)
+    {
+        for (int i = 0; i < _entries.Count; i++)
+        {
+            var b = _entries[i].Window.Bounds;
+            if (x >= b.Left && x < b.Right && y >= b.Top && y < b.Bottom)
+                return _entries[i].Window;
+        }
+        return null;
+    }
+
+    public IReadOnlyList<SnapTarget> SnapTargetsAt(int x, int y, MonitorInfo monitor)
+    {
+        Entry? hit = null;
+        for (int i = 0; i < _entries.Count; i++)
+        {
+            var b = _entries[i].Window.Bounds;
+            if (x >= b.Left && x < b.Right && y >= b.Top && y < b.Bottom)
+            {
+                hit = _entries[i];
+                break;
+            }
+        }
+        return SnapFinder.BuildTargets(hit, x, y, monitor);
+    }
+}
+
+/// <summary>
 /// Targets under the cursor, from the tightest pane up to the whole monitor.
 /// Win32 windows only: a browser content window is "this tab", the frame is the browser,
 /// an Explorer view is the folder, and the monitor is always the last choice.
 /// </summary>
 internal static class SnapFinder
 {
+    /// <summary>
+    /// Captures all visible Z-ordered top-level windows and their content panes once for a frozen overlay.
+    /// </summary>
+    public static WindowSnapshot CaptureSnapshot()
+    {
+        var entries = new List<WindowSnapshot.Entry>();
+        uint self = (uint)Environment.ProcessId;
+        var classBuf = new StringBuilder(256);
+
+        NativeMethods.EnumWindowsProc callback = (hwnd, _) =>
+        {
+            if (!NativeMethods.IsWindowVisible(hwnd) || NativeMethods.IsIconic(hwnd))
+                return true;
+            NativeMethods.GetWindowThreadProcessId(hwnd, out uint pid);
+            if (pid == self)
+                return true;
+
+            var style = NativeMethods.GetWindowLongPtr(hwnd, NativeMethods.GwlExStyle).ToInt64();
+            if ((style & NativeMethods.WsExToolWindow) != 0)
+                return true;
+
+            classBuf.Clear();
+            NativeMethods.GetClassName(hwnd, classBuf, classBuf.Capacity);
+            string cls = classBuf.ToString();
+            if (WindowFinder.IsExcludedClass(cls))
+                return true;
+
+            int cloaked = 0;
+            NativeMethods.DwmGetWindowAttributeInt(hwnd, NativeMethods.DwmwaCloaked, out cloaked, sizeof(int));
+            if (cloaked != 0)
+                return true;
+
+            var bounds = WindowFinder.GetBounds(hwnd);
+            if (bounds.Width < 16 || bounds.Height < 16)
+                return true;
+
+            var top = new TopWindow
+            {
+                Handle = hwnd,
+                Bounds = bounds,
+                Title = WindowFinder.ReadTitle(hwnd),
+                ClassName = cls
+            };
+
+            var children = CaptureContentChildren(top);
+            entries.Add(new WindowSnapshot.Entry { Window = top, Children = children });
+            return true;
+        };
+
+        NativeMethods.EnumWindows(callback, IntPtr.Zero);
+        return new WindowSnapshot(entries);
+    }
+
     public static IReadOnlyList<SnapTarget> At(int x, int y, MonitorInfo monitor)
     {
-        var found = new List<SnapTarget>();
-        var window = TopLevelAt(x, y);
-        if (window != null)
+        var window = WindowFinder.At(x, y);
+        WindowSnapshot.Entry? entry = window == null
+            ? null
+            : new WindowSnapshot.Entry { Window = window, Children = CaptureContentChildren(window) };
+        return BuildTargets(entry, x, y, monitor);
+    }
+
+    internal static IReadOnlyList<SnapTarget> BuildTargets(WindowSnapshot.Entry? entry, int x, int y, MonitorInfo monitor)
+    {
+        var found = new List<SnapTarget>(4);
+        if (entry != null)
         {
-            string cls = ClassName(window.Handle);
+            var window = entry.Window;
+            string cls = window.ClassName;
             string title = Short(window.Title);
-            var content = ContentChild(window, x, y);
-            if (content != null)
+
+            WindowSnapshot.ChildEntry? bestChild = null;
+            long bestArea = -1;
+            for (int i = 0; i < entry.Children.Count; i++)
             {
-                var local = Clip(content.Bounds, monitor);
+                var child = entry.Children[i];
+                var cb = child.Bounds;
+                if (x < cb.Left || x >= cb.Right || y < cb.Top || y >= cb.Bottom)
+                    continue;
+                long area = (long)cb.Width * cb.Height;
+                if (area > bestArea)
+                {
+                    bestArea = area;
+                    bestChild = child;
+                }
+            }
+
+            if (bestChild != null)
+            {
+                var local = Clip(bestChild.Bounds, monitor);
                 if (local.Width >= 80 && local.Height >= 60 && ClearlyInside(local, window.Bounds))
-                    AddDistinct(found, local, LabelChild(content.ClassName, cls), title);
+                    AddDistinct(found, local, LabelChild(bestChild.ClassName, cls), title);
             }
 
             var frame = Clip(window.Bounds, monitor);
@@ -55,6 +183,37 @@ internal static class SnapFinder
         }, "Entire screen", "", force: true);
 
         return found;
+    }
+
+    private static List<WindowSnapshot.ChildEntry> CaptureContentChildren(TopWindow window)
+    {
+        var list = new List<WindowSnapshot.ChildEntry>();
+        bool explorer = IsExplorer(window.ClassName);
+        var classBuf = new StringBuilder(256);
+
+        NativeMethods.EnumWindowsProc callback = (hwnd, _) =>
+        {
+            if (!NativeMethods.IsWindowVisible(hwnd))
+                return true;
+            classBuf.Clear();
+            NativeMethods.GetClassName(hwnd, classBuf, classBuf.Capacity);
+            string cls = classBuf.ToString();
+            if (cls == "DirectUIHWND" && !explorer)
+                return true;
+            if (!IsContentClass(cls))
+                return true;
+            // Child HWNDs do not have DWM extended frame bounds; GetWindowRect avoids cross-process DWM IPC.
+            NativeMethods.GetWindowRect(hwnd, out var bounds);
+            if (bounds.Width < 80 || bounds.Height < 60)
+                return true;
+            if (!ClearlyInside(bounds, window.Bounds))
+                return true;
+            list.Add(new WindowSnapshot.ChildEntry { Bounds = bounds, ClassName = cls });
+            return true;
+        };
+
+        NativeMethods.EnumChildWindows(window.Handle, callback, IntPtr.Zero);
+        return list;
     }
 
     private static void AddDistinct(List<SnapTarget> list, NativeMethods.Rect rect, string kind, string detail, bool force = false)
@@ -82,88 +241,10 @@ internal static class SnapFinder
         });
     }
 
-    private static TopWindow? TopLevelAt(int x, int y)
-    {
-        TopWindow? found = null;
-        uint self = (uint)Environment.ProcessId;
-        NativeMethods.EnumWindowsProc callback = (hwnd, _) =>
-        {
-            if (found != null)
-                return false;
-            if (!NativeMethods.IsWindowVisible(hwnd) || NativeMethods.IsIconic(hwnd))
-                return true;
-            NativeMethods.GetWindowThreadProcessId(hwnd, out uint pid);
-            if (pid == self)
-                return true;
-            int cloaked = 0;
-            NativeMethods.DwmGetWindowAttributeInt(hwnd, NativeMethods.DwmwaCloaked, out cloaked, sizeof(int));
-            if (cloaked != 0)
-                return true;
-            string cls = ClassName(hwnd);
-            if (cls is "Shell_TrayWnd" or "Shell_SecondaryTrayWnd" or "#32768" or "#32769" or "#32774")
-                return true;
-            var style = NativeMethods.GetWindowLongPtr(hwnd, NativeMethods.GwlExStyle).ToInt64();
-            if ((style & NativeMethods.WsExToolWindow) != 0)
-                return true;
-            var bounds = WindowFinder.GetBounds(hwnd);
-            if (bounds.Width < 16 || bounds.Height < 16)
-                return true;
-            if (x < bounds.Left || x >= bounds.Right || y < bounds.Top || y >= bounds.Bottom)
-                return true;
-            found = new TopWindow { Handle = hwnd, Bounds = bounds, Title = Title(hwnd) };
-            return false;
-        };
-        NativeMethods.EnumWindows(callback, IntPtr.Zero);
-        return found;
-    }
-
-    private sealed class ChildHit
-    {
-        public NativeMethods.Rect Bounds { get; init; }
-        public string ClassName { get; init; } = "";
-    }
-
     private static bool ClearlyInside(NativeMethods.Rect inner, NativeMethods.Rect outer)
     {
         return inner.Left >= outer.Left + 24 || inner.Top >= outer.Top + 24
             || inner.Right <= outer.Right - 24 || inner.Bottom <= outer.Bottom - 24;
-    }
-
-    /// <summary>
-    /// One content rectangle, not every nested child. The page, the tab, or the folder.
-    /// Smaller siblings are what made the outline jump between panes.
-    /// </summary>
-    private static ChildHit? ContentChild(TopWindow window, int x, int y)
-    {
-        ChildHit? best = null;
-        long bestArea = -1;
-        bool explorer = IsExplorer(ClassName(window.Handle));
-        NativeMethods.EnumWindowsProc callback = (hwnd, _) =>
-        {
-            if (!NativeMethods.IsWindowVisible(hwnd))
-                return true;
-            string cls = ClassName(hwnd);
-            if (cls == "DirectUIHWND" && !explorer)
-                return true;
-            if (!IsContentClass(cls))
-                return true;
-            var bounds = WindowFinder.GetBounds(hwnd);
-            if (bounds.Width < 80 || bounds.Height < 60)
-                return true;
-            if (x < bounds.Left || x >= bounds.Right || y < bounds.Top || y >= bounds.Bottom)
-                return true;
-            if (!ClearlyInside(bounds, window.Bounds))
-                return true;
-            long area = (long)bounds.Width * bounds.Height;
-            if (area > bestArea)
-            {
-                bestArea = area;
-                best = new ChildHit { Bounds = bounds, ClassName = cls };
-            }
-            return true;
-        };
-        NativeMethods.EnumChildWindows(window.Handle, callback, IntPtr.Zero);
-        return best;
     }
 
     private static bool IsContentClass(string cls) => cls is
@@ -184,12 +265,10 @@ internal static class SnapFinder
 
     private static string LabelChild(string childClass, string windowClass)
     {
-        if (childClass is "Chrome_RenderWidgetHostHWND" or "MozillaCompositorWindowClass" or "Intermediate D3D Window")
+        if (childClass is "Chrome_RenderWidgetHostHWND" or "MozillaCompositorWindowClass")
             return "This tab";
         if (IsExplorer(windowClass) && childClass is "SHELLDLL_DefView" or "DirectUIHWND" or "SysListView32")
             return "This folder";
-        if (childClass == "SysTreeView32")
-            return "This pane";
         return "This pane";
     }
 
@@ -201,8 +280,6 @@ internal static class SnapFinder
             return "File Explorer";
         if (cls == "ApplicationFrameWindow" && LooksLikeBrowser(title))
             return "Browser window";
-        if (!string.IsNullOrWhiteSpace(title))
-            return "This window";
         return "This window";
     }
 
@@ -216,20 +293,6 @@ internal static class SnapFinder
             || title.Contains("Chrome", StringComparison.OrdinalIgnoreCase)
             || title.Contains("Firefox", StringComparison.OrdinalIgnoreCase)
             || title.Contains("Brave", StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static string ClassName(IntPtr hwnd)
-    {
-        var buffer = new StringBuilder(256);
-        NativeMethods.GetClassName(hwnd, buffer, buffer.Capacity);
-        return buffer.ToString();
-    }
-
-    private static string Title(IntPtr hwnd)
-    {
-        var buffer = new StringBuilder(512);
-        NativeMethods.GetWindowText(hwnd, buffer, buffer.Capacity);
-        return buffer.ToString();
     }
 
     private static string Short(string value)

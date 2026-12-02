@@ -27,6 +27,7 @@ internal sealed class TrayHost : IDisposable
     private readonly ToolStripMenuItem _updateItem;
     private Icon _currentIcon;
     private bool _checkingUpdate;
+    private bool _disposed;
 
     public TrayHost(AppState state)
     {
@@ -151,6 +152,8 @@ internal sealed class TrayHost : IDisposable
         try
         {
             var info = await UpdateCheck.CheckAsync();
+            if (_disposed)
+                return;
             if (info != null && ReleaseClient.IsNewer(info.Version))
             {
                 OnUpdateAvailable(info);
@@ -164,13 +167,19 @@ internal sealed class TrayHost : IDisposable
         }
         catch (Exception ex)
         {
-            _updateItem.Text = "Check for updates…";
-            Balloon(Brand.Name, "Update check failed: " + ex.Message);
+            if (!_disposed)
+            {
+                _updateItem.Text = "Check for updates…";
+                Balloon(Brand.Name, "Update check failed: " + ex.Message);
+            }
         }
         finally
         {
             _checkingUpdate = false;
-            _updateItem.Enabled = true;
+            if (!_disposed)
+            {
+                try { _updateItem.Enabled = true; } catch { /* disposed */ }
+            }
         }
     }
 
@@ -196,6 +205,9 @@ internal sealed class TrayHost : IDisposable
 
     public void Dispose()
     {
+        if (_disposed)
+            return;
+        _disposed = true;
         UpdateCheck.UpdateAvailable -= OnUpdateAvailable;
         _icon.Visible = false;
         _icon.Dispose();
@@ -246,7 +258,12 @@ internal sealed class TrayHost : IDisposable
         _recent.Text = count > 0 ? $"Recent captures ({count})" : "Recent captures";
         _combineItem.Text = count >= 2 ? "Combine recent shots…" : "Combine recent shots… (need 2+)";
 
-        _recent.DropDownItems.Clear();
+        for (int i = _recent.DropDownItems.Count - 1; i >= 0; i--)
+        {
+            var old = _recent.DropDownItems[i];
+            _recent.DropDownItems.RemoveAt(i);
+            old.Dispose();
+        }
         if (count == 0)
         {
             _recent.DropDownItems.Add(Item("Nothing captured yet", () => { }, withDisabled: true));

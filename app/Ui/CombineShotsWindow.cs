@@ -17,7 +17,9 @@ internal sealed class CombineShotsWindow : Window
 
     private readonly AppState _state;
     private readonly List<RecentCapture> _available;
+    private readonly Dictionary<RecentCapture, BitmapSource> _thumbCache = new();
     private readonly List<RecentCapture> _selected = new();
+    private BitmapSource? _lastCombined;
     private readonly StackPanel _listPanel;
     private readonly Image _preview;
     private readonly TextBlock _emptyHint;
@@ -306,7 +308,7 @@ internal sealed class CombineShotsWindow : Window
 
             var thumb = new Image
             {
-                Source = BitmapConvert.ToBitmapSource(item.Image),
+                Source = GetCachedBitmap(item),
                 Height = 68,
                 Stretch = Stretch.Uniform,
                 HorizontalAlignment = HorizontalAlignment.Center
@@ -376,10 +378,21 @@ internal sealed class CombineShotsWindow : Window
         }
     }
 
+    private BitmapSource GetCachedBitmap(RecentCapture cap)
+    {
+        if (!_thumbCache.TryGetValue(cap, out var bmp))
+        {
+            bmp = BitmapConvert.ToBitmapSource(cap.Image);
+            _thumbCache[cap] = bmp;
+        }
+        return bmp;
+    }
+
     private void RefreshPreview()
     {
         if (_selected.Count < 2)
         {
+            _lastCombined = null;
             _preview.Source = null;
             _emptyHint.Visibility = Visibility.Visible;
             _status.Foreground = Palette.Muted;
@@ -391,6 +404,7 @@ internal sealed class CombineShotsWindow : Window
 
         _emptyHint.Visibility = Visibility.Collapsed;
         var combined = RenderCombined();
+        _lastCombined = combined;
         _preview.Source = combined;
         _status.Foreground = Palette.Muted;
         _status.Text = $"Combined {_selected.Count} shots  ·  {combined.PixelWidth} × {combined.PixelHeight} px  ·  Ctrl+C copies";
@@ -440,7 +454,7 @@ internal sealed class CombineShotsWindow : Window
                     dc.DrawText(ft, new Point(r.X, slot.LabelY + 4));
                 }
 
-                var bmp = BitmapConvert.ToBitmapSource(_selected[slot.Index].Image);
+                var bmp = GetCachedBitmap(_selected[slot.Index]);
                 var clip = new RectangleGeometry(r, 6, 6);
                 clip.Freeze();
                 dc.PushClip(clip);
@@ -461,7 +475,7 @@ internal sealed class CombineShotsWindow : Window
     {
         if (_selected.Count < 2)
             return;
-        var img = RenderCombined();
+        var img = _lastCombined ?? RenderCombined();
         if (ImageFile.Copy(img))
         {
             _state.Recent.Add(BitmapConvert.ToPixelBuffer(img));
@@ -479,7 +493,7 @@ internal sealed class CombineShotsWindow : Window
     {
         if (_selected.Count < 2)
             return;
-        var buf = BitmapConvert.ToPixelBuffer(RenderCombined());
+        var buf = BitmapConvert.ToPixelBuffer(_lastCombined ?? RenderCombined());
         var recent = _state.Recent.Add(buf);
         EditorWindow.Open(buf, recent, _state);
         Close();
@@ -489,10 +503,18 @@ internal sealed class CombineShotsWindow : Window
     {
         if (_selected.Count < 2)
             return;
-        if (ImageFile.Save(RenderCombined(), this))
+        try
         {
-            _status.Foreground = Palette.Copied;
-            _status.Text = "Saved combined PNG!";
+            if (ImageFile.Save(_lastCombined ?? RenderCombined(), this))
+            {
+                _status.Foreground = Palette.Copied;
+                _status.Text = "Saved combined PNG!";
+            }
+        }
+        catch (Exception ex)
+        {
+            _status.Foreground = Palette.Warning;
+            _status.Text = "Save failed: " + ex.Message;
         }
     }
 
@@ -502,7 +524,7 @@ internal sealed class CombineShotsWindow : Window
             return;
         try
         {
-            if (ImageFile.Print(RenderCombined(), this, $"{Brand.Name} Combined Shots"))
+            if (ImageFile.Print(_lastCombined ?? RenderCombined(), this, $"{Brand.Name} Combined Shots"))
             {
                 _status.Foreground = Palette.Copied;
                 _status.Text = "Sent combined shots to printer!";

@@ -39,8 +39,8 @@ jobs:
         with:
           dotnet-version: "8.0.x"
 
-      - name: Publish self-contained win-x64 binary
-        run: dotnet publish SnapKit.csproj -c Release -r win-x64 --self-contained -o msix_stage
+      - name: Publish self-contained win-x64 binaries for MSIX
+        run: dotnet publish SnapKit.csproj -c Release -r win-x64 --self-contained -p:PublishSingleFile=false -p:IncludeNativeLibrariesForSelfExtract=false -o msix_stage
 
       - name: Build unsigned Store MSIX package
         shell: pwsh
@@ -65,14 +65,20 @@ jobs:
             throw "Missing Partner Center identity secrets! Configure MSIX_IDENTITY_NAME, MSIX_PUBLISHER, and MSIX_PUBLISHER_DISPLAY_NAME in GitHub Actions Secrets."
           }
 
-          # Extract 3-part version from SnapKit.csproj and append .0 (Microsoft Store reserves the 4th segment).
-          [xml]$csproj = Get-Content "SnapKit.csproj"
-          $rawVer = ($csproj.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1).Trim()
+          # Extract 3-part version from Directory.Build.props (falling back to SnapKit.csproj) and append .0
+          # (Microsoft Store reserves the 4th segment).
+          [xml]$props = Get-Content "Directory.Build.props"
+          $rawVer = ($props.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1)
+          if ([string]::IsNullOrWhiteSpace($rawVer)) {
+            [xml]$csproj = Get-Content "SnapKit.csproj"
+            $rawVer = ($csproj.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1)
+          }
+          $rawVer = $rawVer.Trim()
           $parts = $rawVer.Split('.')
           while ($parts.Length -lt 3) { $parts += "0" }
           $msixVer = "$($parts[0]).$($parts[1]).$($parts[2]).0"
 
-          # Keep only the published exe + Store Assets + generated AppxManifest.xml in msix_stage
+          # Stage Store Assets + generated AppxManifest.xml in msix_stage
           New-Item -ItemType Directory -Force -Path "msix_stage\Assets" | Out-Null
           Copy-Item "store\Assets\*.png" "msix_stage\Assets\" -Force
           Remove-Item "msix_stage\Assets\PartnerCenter-300x300.png" -ErrorAction SilentlyContinue
@@ -88,13 +94,22 @@ jobs:
           $manifest = $manifest.Replace("__EXE_NAME__", "$brand.exe")
           [System.IO.File]::WriteAllText((Join-Path (Get-Location) "msix_stage\AppxManifest.xml"), $manifest, (New-Object System.Text.UTF8Encoding($false)))
 
-          # Locate Windows SDK makeappx.exe
+          # Locate Windows SDK makeappx.exe and makepri.exe
           $makeappx = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter "makeappx.exe" -ErrorAction SilentlyContinue |
             Where-Object { $_.FullName -like "*\x64\makeappx.exe" } |
             Sort-Object FullName -Descending |
             Select-Object -First 1
           if (-not $makeappx) {
             throw "Windows SDK makeappx.exe not found on runner."
+          }
+
+          $makepri = Join-Path $makeappx.DirectoryName "makepri.exe"
+          if (Test-Path $makepri) {
+            & $makepri createconfig /cf "priconfig.xml" /dq en-US /o
+            if ($LASTEXITCODE -ne 0) { throw "makepri createconfig failed with exit code $LASTEXITCODE" }
+            & $makepri new /pr "msix_stage" /cf "priconfig.xml" /mn "msix_stage\AppxManifest.xml" /of "msix_stage\resources.pri" /o
+            if ($LASTEXITCODE -ne 0) { throw "makepri new failed with exit code $LASTEXITCODE" }
+            Remove-Item "priconfig.xml" -ErrorAction SilentlyContinue
           }
 
           $outFile = "$brand-store-$msixVer-x64.msix"

@@ -42,16 +42,18 @@ internal static class EditorKeys
         if (ctrl && e.Key == Key.S)
         {
             surface.CommitEditing();
-            var owner = surface.IsVisible ? WindowOf(surface) : System.Windows.Application.Current.MainWindow!;
-            owner.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, new Action(() => session.Save(owner)));
+            var owner = WindowOf(surface);
+            if (owner != null)
+                owner.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, new Action(() => session.Save(owner)));
             e.Handled = true;
             return true;
         }
         if (ctrl && e.Key == Key.P)
         {
             surface.CommitEditing();
-            var owner = surface.IsVisible ? WindowOf(surface) : System.Windows.Application.Current.MainWindow!;
-            owner.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, new Action(() => session.Print(owner)));
+            var owner = WindowOf(surface);
+            if (owner != null)
+                owner.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, new Action(() => session.Print(owner)));
             e.Handled = true;
             return true;
         }
@@ -178,9 +180,12 @@ internal static class EditorKeys
         return true;
     }
 
-    private static System.Windows.Window WindowOf(System.Windows.DependencyObject child)
+    private static System.Windows.Window? WindowOf(System.Windows.DependencyObject child)
     {
         var window = System.Windows.Window.GetWindow(child);
-        return window ?? System.Windows.Application.Current.Windows.OfType<System.Windows.Window>().First();
+        if (window != null)
+            return window;
+        var app = System.Windows.Application.Current;
+        return app?.MainWindow ?? app?.Windows.OfType<System.Windows.Window>().FirstOrDefault();
     }
 }

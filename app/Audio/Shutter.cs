@@ -5,21 +5,19 @@ namespace SnapKit;
 
 internal static class Shutter
 {
+    private const uint SndAsync = 0x0001;
     private static readonly byte[] Wav = Build();
-    private static GCHandle _pin;
+    private static readonly GCHandle Pin = GCHandle.Alloc(Wav, GCHandleType.Pinned);
+    private static readonly IntPtr PinnedPtr = Pin.AddrOfPinnedObject();
+
+    [DllImport("winmm.dll")]
+    private static extern bool PlaySound(IntPtr sound, IntPtr module, uint flags);
 
     public static void Play()
     {
-        _ = Task.Run(PlayCore);
-    }
-
-    private static void PlayCore()
-    {
-        if (!_pin.IsAllocated)
-            _pin = GCHandle.Alloc(Wav, GCHandleType.Pinned);
         try
         {
-            NativeMethods.PlaySound(Wav, IntPtr.Zero, NativeMethods.SndMemory | NativeMethods.SndNoDefault);
+            PlaySound(PinnedPtr, IntPtr.Zero, NativeMethods.SndMemory | NativeMethods.SndNoDefault | SndAsync);
         }
         catch
         {

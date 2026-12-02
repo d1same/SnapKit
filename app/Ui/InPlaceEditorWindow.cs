@@ -12,10 +12,23 @@ internal sealed class InPlaceEditorWindow : Window
     private static readonly SolidColorBrush BadgeBg = Palette.Freeze(0x16, 0x16, 0x16, 0xEC);
     private static readonly SolidColorBrush MoveGripBg = Palette.Freeze(0x1C, 0x1C, 0x1C, 0xE6);
     private static readonly SolidColorBrush MoveGripHoverBg = Palette.Freeze(0x28, 0x28, 0x28, 0xF5);
+    private static readonly SolidColorBrush DimBrush = Palette.Freeze(0, 0, 0, 0x78);
+
+    // Pre-parsed frozen directional arrow geometries (zero Geometry.Parse allocations on hover)
+    private static readonly Geometry ArrowNwSe = FreezeGeom("M 3,3 L 11,11 M 3,7.5 L 3,3 L 7.5,3 M 6.5,11 L 11,11 L 11,6.5");
+    private static readonly Geometry ArrowNeSw = FreezeGeom("M 11,3 L 3,11 M 6.5,3 L 11,3 L 11,7.5 M 3,6.5 L 3,11 L 7.5,11");
+    private static readonly Geometry ArrowNs = FreezeGeom("M 7,2 L 7,12 M 4,5 L 7,2 L 10,5 M 4,9 L 7,12 L 10,9");
+    private static readonly Geometry ArrowWe = FreezeGeom("M 2,7 L 12,7 M 5,4 L 2,7 L 5,10 M 9,4 L 12,7 L 9,10");
+    private static readonly Geometry ArrowMove = FreezeGeom("M 7,1.5 L 7,12.5 M 1.5,7 L 12.5,7 M 4.8,3.6 L 7,1.5 L 9.2,3.6 M 4.8,10.4 L 7,12.5 L 9.2,10.4 M 3.6,4.8 L 1.5,7 L 3.6,9.2 M 10.4,4.8 L 12.5,7 L 10.4,9.2");
 
     private readonly EditorSession _session;
     private readonly ShotSurface _surface;
     private readonly ToolbarView _toolbar;
+    private readonly Image? _backdropImage;
+    private readonly Rectangle _dimTop;
+    private readonly Rectangle _dimBottom;
+    private readonly Rectangle _dimLeft;
+    private readonly Rectangle _dimRight;
     private readonly Rectangle _frameInk;
     private readonly Rectangle _frame;
     private readonly Grid[] _cornerHandles;
@@ -28,8 +41,14 @@ internal sealed class InPlaceEditorWindow : Window
     private readonly MonitorInfo _monitor;
     private readonly int _originX;
     private readonly int _originY;
+    private readonly bool _hasBackdropDim;
     private readonly Action<IntRect>? _reframe;
+    private readonly Action _docChangedHandler;
+    private readonly Action _sessionChangedHandler;
+    private readonly Action _deliveredHandler;
     private bool _discard;
+    private bool _closed;
+    private bool _windowPlaced;
     private int _placedX = int.MinValue;
     private int _placedY = int.MinValue;
     private int _placedW = -1;
@@ -41,7 +60,6 @@ internal sealed class InPlaceEditorWindow : Window
     private IntRect _adjustStart;
     private int _adjustScreenX;
     private int _adjustScreenY;
-    private bool _adjusting;
     private bool _recapture;
 
     private InPlaceEditorWindow(EditorSession session, MonitorInfo monitor, int originX, int originY, Action<IntRect>? reframe)
@@ -51,6 +69,8 @@ internal sealed class InPlaceEditorWindow : Window
         _originX = originX;
         _originY = originY;
         _reframe = reframe;
+        _hasBackdropDim = reframe != null;
+
         Title = Brand.Name;
         WindowStyle = WindowStyle.None;
         AllowsTransparency = true;
@@ -60,12 +80,16 @@ internal sealed class InPlaceEditorWindow : Window
         Topmost = true;
         ShowActivated = true;
         WindowStartupLocation = WindowStartupLocation.Manual;
-        Opacity = 0;
 
         _surface = new ShotSurface(session.Document);
         _toolbar = new ToolbarView(showFit: false);
         _frameInk = Dash(Brushes.Black, 4);
         _frame = Dash(Palette.Text, 0);
+
+        _dimTop = DimBar();
+        _dimBottom = DimBar();
+        _dimLeft = DimBar();
+        _dimRight = DimBar();
 
         _cornerHandles = new Grid[4];
         _cornerStrokes = new Path[4];
@@ -87,8 +111,27 @@ internal sealed class InPlaceEditorWindow : Window
         _moveGrip = BuildMoveGrip();
         (_directionBadge, _directionArrow) = BuildDirectionBadge();
 
-        Wire();
         _canvas = new Canvas { Background = Brushes.Transparent };
+
+        if (_hasBackdropDim)
+        {
+            // Render the frozen monitor pixels + 4 dim bars inside THIS single HWND so moving/resizing
+            // never calls SetWindowPos and never desyncs against a second OverlayWindow HWND.
+            var fullSource = BitmapConvert.ToBitmapSource(session.Document.Source, clonePixels: false);
+            _backdropImage = new Image
+            {
+                Source = fullSource,
+                Stretch = Stretch.Fill,
+                IsHitTestVisible = false
+            };
+            RenderOptions.SetBitmapScalingMode(_backdropImage, BitmapScalingMode.NearestNeighbor);
+            _canvas.Children.Add(_backdropImage);
+            _canvas.Children.Add(_dimTop);
+            _canvas.Children.Add(_dimBottom);
+            _canvas.Children.Add(_dimLeft);
+            _canvas.Children.Add(_dimRight);
+        }
+
         _canvas.Children.Add(_surface);
         _canvas.Children.Add(_frameInk);
         _canvas.Children.Add(_frame);
@@ -100,23 +143,50 @@ internal sealed class InPlaceEditorWindow : Window
         _canvas.Children.Add(_directionBadge);
         _canvas.Children.Add(_toolbar);
         Content = _canvas;
-        session.Document.Changed += () => Dispatcher.BeginInvoke(PlaceIfNeeded);
+
+        _docChangedHandler = () =>
+        {
+            if (_closed)
+                return;
+            if (Dispatcher.CheckAccess())
+                LayoutIfNeeded();
+            else
+                Dispatcher.BeginInvoke(LayoutIfNeeded);
+        };
+        _sessionChangedHandler = () =>
+        {
+            if (!_closed)
+                ApplySession();
+        };
+        _deliveredHandler = () =>
+        {
+            if (!_closed)
+                Dispatcher.BeginInvoke(Discard);
+        };
+
+        Wire();
+        session.Document.Changed += _docChangedHandler;
+
         SourceInitialized += (_, _) =>
         {
-            Place();
-            Opacity = 1;
+            // Place this full-monitor HWND ONCE. All subsequent selection moves/resizes happen purely
+            // on _canvas with zero SetWindowPos calls and zero layered-surface reallocations.
+            double scale = _monitor.Scale <= 0 ? 1 : _monitor.Scale;
+            WindowChrome.Place(this, _monitor.X, _monitor.Y, _monitor.Width, _monitor.Height, scale, topmost: true, activate: true, inTaskbar: true, updateFrame: true);
+            _windowPlaced = true;
+            LayoutElements(measureToolbar: true);
         };
         PreviewKeyDown += OnWindowKeyDown;
         PreviewKeyUp += OnWindowKeyUp;
         ClickAway.Attach(this, Discard, () => _session.State.Settings.CloseOnClickAway);
-        _session.Delivered += () => Dispatcher.BeginInvoke(Discard);
         PreviewMouseLeftButtonDown += OnAdjustDown;
         PreviewMouseMove += OnAdjustMove;
         PreviewMouseLeftButtonUp += (_, e) => FinishAdjust(e);
+        MouseRightButtonDown += OnBackdropRightDown;
         MouseLeave += (_, _) =>
         {
             if (_adjust == null)
-                UpdateHoveredEdge(null, default);
+                UpdateHoveredEdge(null);
         };
         LostMouseCapture += (_, _) =>
         {
@@ -125,14 +195,24 @@ internal sealed class InPlaceEditorWindow : Window
             if (_adjust != null && Mouse.LeftButton == MouseButtonState.Pressed)
             {
                 _recapture = true;
-                CaptureMouse();
+                bool captured = CaptureMouse();
                 _recapture = false;
-                return;
+                if (captured)
+                    return;
             }
             FinishAdjust(null);
         };
         Closed += (_, _) =>
         {
+            _closed = true;
+            Mouse.OverrideCursor = null;
+            _session.Document.Changed -= _docChangedHandler;
+            _session.Changed -= _sessionChangedHandler;
+            _session.Delivered -= _deliveredHandler;
+            _session.Dispose();
+            _surface.Detach();
+            if (_backdropImage != null)
+                _backdropImage.Source = null;
             if (!_discard)
             {
                 try { _session.Remember(); } catch { /* render can fail on a huge image */ }
@@ -155,14 +235,58 @@ internal sealed class InPlaceEditorWindow : Window
 
     public void Discard()
     {
+        if (_closed)
+            return;
         _discard = true;
         Close();
+    }
+
+    private static Geometry FreezeGeom(string data)
+    {
+        var g = Geometry.Parse(data);
+        g.Freeze();
+        return g;
+    }
+
+    private Rectangle DimBar()
+    {
+        var rect = new Rectangle
+        {
+            Fill = DimBrush,
+            IsHitTestVisible = true,
+            SnapsToDevicePixels = true
+        };
+        rect.MouseLeftButtonDown += (_, e) =>
+        {
+            if (_adjust != null || ClickAway.IsAnyPaused)
+                return;
+            if (_session.State.Settings.CloseOnClickAway)
+            {
+                e.Handled = true;
+                Discard();
+            }
+        };
+        Panel.SetZIndex(rect, 1);
+        return rect;
+    }
+
+    private void OnBackdropRightDown(object sender, MouseButtonEventArgs e)
+    {
+        if (!_hasBackdropDim || _toolbar.IsMouseOver)
+            return;
+        var pos = e.GetPosition(_canvas);
+        if (!IsInsideShot(pos))
+        {
+            e.Handled = true;
+            Discard();
+        }
     }
 
     private void Wire()
     {
         ApplySession();
-        _session.Changed += ApplySession;
+        _session.Changed += _sessionChangedHandler;
+        _session.Delivered += _deliveredHandler;
         _toolbar.ToolPicked += tool =>
         {
             _session.SelectTool(tool);
@@ -233,20 +357,18 @@ internal sealed class InPlaceEditorWindow : Window
 
     private void OnWindowKeyDown(object sender, KeyEventArgs e)
     {
-        // Hold Space (when not typing) to move the entire capture box with any tool active.
         if (e.Key == Key.Space && !_surface.IsEditingText && Keyboard.FocusedElement is not TextBox)
         {
             if (_adjust == null)
             {
                 var pos = Mouse.GetPosition(_canvas);
                 if (IsInsideShot(pos) && !_toolbar.IsMouseOver)
-                    UpdateHoveredEdge(SelectionEdge.Move, pos);
+                    UpdateHoveredEdge(SelectionEdge.Move);
             }
             e.Handled = true;
             return;
         }
 
-        // Arrow keys nudge the entire selection area when no annotation is selected.
         if (!_surface.IsEditingText
             && !_surface.HasSelection
             && Keyboard.FocusedElement is not TextBox
@@ -278,7 +400,7 @@ internal sealed class InPlaceEditorWindow : Window
         {
             var pos = Mouse.GetPosition(_canvas);
             var edge = _toolbar.IsMouseOver ? null : HitAdjust(pos);
-            UpdateHoveredEdge(edge, pos);
+            UpdateHoveredEdge(edge);
         }
     }
 
@@ -297,9 +419,8 @@ internal sealed class InPlaceEditorWindow : Window
         _session.Document.BeginEdit();
         _session.Document.PreviewView(next);
         _session.Document.EndEdit(changed: true);
-        _toolbar.Sync(_session);
-        Place();
-        _reframe?.Invoke(_session.Document.View);
+        _toolbar.UpdateDimensions(next.Width, next.Height, _session.Document.Backdrop);
+        LayoutElements(measureToolbar: false);
         _session.State.RememberLastArea(
             _originX + _session.Document.View.X,
             _originY + _session.Document.View.Y,
@@ -315,6 +436,8 @@ internal sealed class InPlaceEditorWindow : Window
 
     private void ApplySession()
     {
+        if (_closed)
+            return;
         _surface.Tool = _session.Tool;
         _surface.ColorHex = _session.ColorHex;
         _surface.RedactColorHex = _session.RedactColorHex;
@@ -322,31 +445,38 @@ internal sealed class InPlaceEditorWindow : Window
         _surface.FontSize = _session.FontSize;
         _surface.FillMode = _session.FillMode;
         _toolbar.Sync(_session);
-        if (_placedW > 0)
-            Dispatcher.BeginInvoke(PlaceIfNeeded);
+        if (_windowPlaced && IsVisible)
+            Dispatcher.BeginInvoke(LayoutIfNeeded);
     }
 
-    private void PlaceIfNeeded()
+    private void LayoutIfNeeded()
     {
-        if (!IsVisible && _placedW < 0)
+        if (_closed || !IsVisible || !_windowPlaced)
             return;
         double scale = _monitor.Scale <= 0 ? 1 : _monitor.Scale;
         double maxDip = Math.Min(Math.Max(320, (_monitor.Width - 24) / scale), Math.Max(_session.Document.View.Width / scale, 960));
         _toolbar.MaxWidth = maxDip;
         _toolbar.Measure(new Size(maxDip, double.PositiveInfinity));
-        bool rectChanged = _session.Document.View.X != _placedX
+        bool changed = _session.Document.View.X != _placedX
             || _session.Document.View.Y != _placedY
             || _session.Document.View.Width != _placedW
             || _session.Document.View.Height != _placedH
             || Math.Abs(_toolbar.DesiredSize.Width - _placedToolW) > 4
             || Math.Abs(_toolbar.DesiredSize.Height - _placedToolH) > 2;
-        if (rectChanged)
-            Place();
+        if (changed)
+            LayoutElements(measureToolbar: false);
     }
 
-    private void Place()
+    /// <summary>
+    /// Positions all shot elements, dim bars, handles, and toolbar directly on _canvas inside
+    /// our full-monitor HWND. Never calls SetWindowPos — zero flicker and zero surface reallocation.
+    /// </summary>
+    private void LayoutElements(bool measureToolbar)
     {
         double scale = _monitor.Scale <= 0 ? 1 : _monitor.Scale;
+        double monW = _monitor.Width / scale;
+        double monH = _monitor.Height / scale;
+
         int imgW = Math.Max(1, _session.Document.View.Width);
         int imgH = Math.Max(1, _session.Document.View.Height);
         _placedX = _session.Document.View.X;
@@ -356,63 +486,88 @@ internal sealed class InPlaceEditorWindow : Window
 
         _surface.SetPixelScale(scale);
 
-        double maxDip = Math.Min(Math.Max(320, (_monitor.Width - 24) / scale), Math.Max(imgW / scale, 960));
-        _toolbar.MaxWidth = maxDip;
-        _toolbar.Measure(new Size(maxDip, double.PositiveInfinity));
-        _placedToolW = _toolbar.DesiredSize.Width;
-        _placedToolH = _toolbar.DesiredSize.Height;
-        int gapPx = (int)Math.Ceiling(8 * scale);
-        int toolW = Math.Max(1, (int)Math.Ceiling(_toolbar.DesiredSize.Width * scale));
-        int toolH = Math.Max(40, (int)Math.Ceiling(_toolbar.DesiredSize.Height * scale));
+        if (_backdropImage != null)
+        {
+            Canvas.SetLeft(_backdropImage, 0);
+            Canvas.SetTop(_backdropImage, 0);
+            _backdropImage.Width = monW;
+            _backdropImage.Height = monH;
+            Panel.SetZIndex(_backdropImage, 0);
+        }
 
-        int screenX = _originX + _session.Document.View.X;
-        int screenY = _originY + _session.Document.View.Y;
-        bool roomBelow = _monitor.Bottom - (screenY + imgH) >= toolH + gapPx;
-        bool roomAbove = screenY - _monitor.Y >= toolH + gapPx;
-        bool below = roomBelow || !roomAbove;
+        if (measureToolbar || _placedToolW <= 0 || _placedToolH <= 0)
+        {
+            double maxDip = Math.Min(Math.Max(320, monW - 24), Math.Max(imgW / scale, 960));
+            _toolbar.MaxWidth = maxDip;
+            _toolbar.Measure(new Size(maxDip, double.PositiveInfinity));
+            _placedToolW = Math.Max(1, _toolbar.DesiredSize.Width);
+            _placedToolH = Math.Max(40, _toolbar.DesiredSize.Height);
+        }
 
-        int contentW = Math.Max(imgW, toolW);
-        int contentH = imgH + toolH + gapPx;
-        int winW = Math.Min(contentW, _monitor.Width);
-        int winH = Math.Min(contentH, _monitor.Height);
-        int winX = screenX;
-        int winY = below ? screenY : screenY - toolH - gapPx;
-        if (winX + winW > _monitor.Right)
-            winX = _monitor.Right - winW;
-        if (winY + winH > _monitor.Bottom)
-            winY = _monitor.Bottom - winH;
-        if (winX < _monitor.X)
-            winX = _monitor.X;
-        if (winY < _monitor.Y)
-            winY = _monitor.Y;
-
-        int imageX = Math.Clamp(screenX - winX, 0, Math.Max(0, winW - 1));
-        int imageY = Math.Clamp(screenY - winY, 0, Math.Max(0, winH - 1));
-        double imageLeft = imageX / scale;
-        double imageTop = imageY / scale;
+        double imageLeft = (_originX + _session.Document.View.X - _monitor.X) / scale;
+        double imageTop = (_originY + _session.Document.View.Y - _monitor.Y) / scale;
         double imageWidth = imgW / scale;
         double imageHeight = imgH / scale;
+
         Canvas.SetLeft(_surface, imageLeft);
         Canvas.SetTop(_surface, imageTop);
+        Panel.SetZIndex(_surface, 2);
+
+        if (_hasBackdropDim)
+            UpdateDimBars(imageLeft, imageTop, imageWidth, imageHeight, monW, monH);
+
         PlaceFrame(_frameInk, imageLeft, imageTop, imageWidth, imageHeight);
         PlaceFrame(_frame, imageLeft, imageTop, imageWidth, imageHeight);
         PlaceHandles(imageLeft, imageTop, imageWidth, imageHeight);
 
-        double toolX = imageX / scale;
-        if (toolX + _toolbar.DesiredSize.Width > winW / scale)
-            toolX = Math.Max(0, winW / scale - _toolbar.DesiredSize.Width);
+        const double gapDip = 8;
+        double toolW = _placedToolW;
+        double toolH = _placedToolH;
+        bool roomBelow = monH - (imageTop + imageHeight) >= toolH + gapDip;
+        bool roomAbove = imageTop >= toolH + gapDip;
+        bool below = roomBelow || !roomAbove;
+
+        double toolX = imageLeft;
+        if (toolX + toolW > monW - 4)
+            toolX = Math.Max(4, monW - toolW - 4);
         double toolY = below
-            ? (imageY + imgH + gapPx) / scale
-            : imageY / scale - _toolbar.DesiredSize.Height - gapPx / scale;
-        if (toolY < 0)
-            toolY = Math.Max(0, winH / scale - _toolbar.DesiredSize.Height);
-        if (toolY + _toolbar.DesiredSize.Height > winH / scale)
-            toolY = Math.Max(0, winH / scale - _toolbar.DesiredSize.Height);
-        Canvas.SetLeft(_toolbar, Math.Max(0, toolX));
+            ? imageTop + imageHeight + gapDip
+            : imageTop - toolH - gapDip;
+        if (toolY < 4)
+            toolY = Math.Max(4, monH - toolH - 4);
+        if (toolY + toolH > monH - 4)
+            toolY = Math.Max(4, monH - toolH - 4);
+
+        Canvas.SetLeft(_toolbar, Math.Max(4, toolX));
         Canvas.SetTop(_toolbar, toolY);
         Panel.SetZIndex(_toolbar, 8);
-        Topmost = true;
-        WindowChrome.Place(this, winX, winY, winW, winH, scale, topmost: true, activate: !_adjusting, inTaskbar: true);
+    }
+
+    private void UpdateDimBars(double x, double y, double w, double h, double totalW, double totalH)
+    {
+        double left = Math.Clamp(x, 0, totalW);
+        double top = Math.Clamp(y, 0, totalH);
+        double right = Math.Clamp(x + w, left, totalW);
+        double bottom = Math.Clamp(y + h, top, totalH);
+
+        SetDimBar(_dimTop, 0, 0, totalW, top);
+        SetDimBar(_dimBottom, 0, bottom, totalW, totalH - bottom);
+        SetDimBar(_dimLeft, 0, top, left, bottom - top);
+        SetDimBar(_dimRight, right, top, totalW - right, bottom - top);
+    }
+
+    private static void SetDimBar(Rectangle bar, double x, double y, double w, double h)
+    {
+        if (w < 0.5 || h < 0.5)
+        {
+            bar.Visibility = Visibility.Collapsed;
+            return;
+        }
+        Canvas.SetLeft(bar, x);
+        Canvas.SetTop(bar, y);
+        bar.Width = w;
+        bar.Height = h;
+        bar.Visibility = Visibility.Visible;
     }
 
     private void PlaceHandles(double left, double top, double width, double height)
@@ -432,7 +587,6 @@ internal sealed class InPlaceEditorWindow : Window
             Panel.SetZIndex(_cornerHandles[i], 6);
         }
 
-        // Mid-edge N / S / W / E resize handles (hide if shot is very narrow/short)
         bool showNS = width >= 64;
         bool showEW = height >= 64;
         PlaceEdgeHandle(_edgeHandles[0], left + (width - 22) / 2, top + 1, showNS);               // North
@@ -440,7 +594,6 @@ internal sealed class InPlaceEditorWindow : Window
         PlaceEdgeHandle(_edgeHandles[2], left + 1, top + (height - 22) / 2, showEW);              // West
         PlaceEdgeHandle(_edgeHandles[3], left + width - 7, top + (height - 22) / 2, showEW);      // East
 
-        // Sleek "Move" grip pill near top-left (away from NW bracket and centered N edge handle)
         bool showMoveGrip = width >= 116 && height >= 54;
         _moveGrip.Visibility = showMoveGrip ? Visibility.Visible : Visibility.Collapsed;
         if (showMoveGrip)
@@ -467,14 +620,13 @@ internal sealed class InPlaceEditorWindow : Window
     /// </summary>
     private static (Grid Container, Path Stroke) CornerBracketHandle(int cornerIndex)
     {
-        Geometry geom = Geometry.Parse(cornerIndex switch
+        Geometry geom = FreezeGeom(cornerIndex switch
         {
             0 => "M 2,14 L 2,2 L 14,2",    // NW ┌
             1 => "M 4,2 L 16,2 L 16,14",   // NE ┐
             2 => "M 16,4 L 16,16 L 4,16",  // SE ┘
             _ => "M 2,4 L 2,16 L 14,16"    // SW └
         });
-        geom.Freeze();
 
         var halo = new Path
         {
@@ -522,8 +674,7 @@ internal sealed class InPlaceEditorWindow : Window
 
     private static Border BuildMoveGrip()
     {
-        var iconGeom = Geometry.Parse("M 6,1 L 6,11 M 1,6 L 11,6 M 4,3 L 6,1 L 8,3 M 4,9 L 6,11 L 8,9 M 3,4 L 1,6 L 3,8 M 9,4 L 11,6 L 9,8");
-        iconGeom.Freeze();
+        var iconGeom = FreezeGeom("M 6,1 L 6,11 M 1,6 L 11,6 M 4,3 L 6,1 L 8,3 M 4,9 L 6,11 L 8,9 M 3,4 L 1,6 L 3,8 M 9,4 L 11,6 L 9,8");
         var icon = new Path
         {
             Data = iconGeom,
@@ -598,57 +749,46 @@ internal sealed class InPlaceEditorWindow : Window
 
     private static Geometry ArrowGeometryFor(SelectionEdge edge) => edge switch
     {
-        // Diagonal ↖↘ double-headed arrow
-        SelectionEdge.NorthWest or SelectionEdge.SouthEast =>
-            Geometry.Parse("M 3,3 L 11,11 M 3,7.5 L 3,3 L 7.5,3 M 6.5,11 L 11,11 L 11,6.5"),
-        // Diagonal ↗↙ double-headed arrow
-        SelectionEdge.NorthEast or SelectionEdge.SouthWest =>
-            Geometry.Parse("M 11,3 L 3,11 M 6.5,3 L 11,3 L 11,7.5 M 3,6.5 L 3,11 L 7.5,11"),
-        // Vertical ↕ double-headed arrow
-        SelectionEdge.North or SelectionEdge.South =>
-            Geometry.Parse("M 7,2 L 7,12 M 4,5 L 7,2 L 10,5 M 4,9 L 7,12 L 10,9"),
-        // Horizontal ↔ double-headed arrow
-        SelectionEdge.East or SelectionEdge.West =>
-            Geometry.Parse("M 2,7 L 12,7 M 5,4 L 2,7 L 5,10 M 9,4 L 12,7 L 9,10"),
-        // 4-way ✥ move arrows
-        _ =>
-            Geometry.Parse("M 7,1.5 L 7,12.5 M 1.5,7 L 12.5,7 M 4.8,3.6 L 7,1.5 L 9.2,3.6 M 4.8,10.4 L 7,12.5 L 9.2,10.4 M 3.6,4.8 L 1.5,7 L 3.6,9.2 M 10.4,4.8 L 12.5,7 L 10.4,9.2")
+        SelectionEdge.NorthWest or SelectionEdge.SouthEast => ArrowNwSe,
+        SelectionEdge.NorthEast or SelectionEdge.SouthWest => ArrowNeSw,
+        SelectionEdge.North or SelectionEdge.South => ArrowNs,
+        SelectionEdge.East or SelectionEdge.West => ArrowWe,
+        _ => ArrowMove
     };
 
-    private void UpdateHoveredEdge(SelectionEdge? edge, Point dip)
+    private void UpdateHoveredEdge(SelectionEdge? edge)
     {
-        if (_hoveredEdge != edge)
-        {
-            _hoveredEdge = edge;
-            for (int i = 0; i < _cornerStrokes.Length; i++)
-            {
-                bool active = (i == 0 && edge == SelectionEdge.NorthWest)
-                    || (i == 1 && edge == SelectionEdge.NorthEast)
-                    || (i == 2 && edge == SelectionEdge.SouthEast)
-                    || (i == 3 && edge == SelectionEdge.SouthWest);
-                _cornerStrokes[i].Stroke = active ? AccentBlue : Palette.TextBright;
-                _cornerStrokes[i].StrokeThickness = active ? 3.5 : 3.0;
-            }
-            for (int i = 0; i < _edgeHandles.Length; i++)
-            {
-                bool active = (i == 0 && edge == SelectionEdge.North)
-                    || (i == 1 && edge == SelectionEdge.South)
-                    || (i == 2 && edge == SelectionEdge.West)
-                    || (i == 3 && edge == SelectionEdge.East);
-                _edgeHandles[i].Background = active ? AccentBlue : Palette.TextBright;
-                _edgeHandles[i].BorderBrush = active ? Palette.TextBright : Palette.Ink;
-            }
+        if (_hoveredEdge == edge)
+            return;
 
-            bool moveActive = edge == SelectionEdge.Move;
-            _moveGrip.Background = moveActive ? MoveGripHoverBg : MoveGripBg;
-            _moveGrip.BorderBrush = moveActive ? AccentBlue : Palette.Freeze(255, 255, 255, 0x38);
+        _hoveredEdge = edge;
+        for (int i = 0; i < _cornerStrokes.Length; i++)
+        {
+            bool active = (i == 0 && edge == SelectionEdge.NorthWest)
+                || (i == 1 && edge == SelectionEdge.NorthEast)
+                || (i == 2 && edge == SelectionEdge.SouthEast)
+                || (i == 3 && edge == SelectionEdge.SouthWest);
+            _cornerStrokes[i].Stroke = active ? AccentBlue : Palette.TextBright;
+            _cornerStrokes[i].StrokeThickness = active ? 3.5 : 3.0;
         }
+        for (int i = 0; i < _edgeHandles.Length; i++)
+        {
+            bool active = (i == 0 && edge == SelectionEdge.North)
+                || (i == 1 && edge == SelectionEdge.South)
+                || (i == 2 && edge == SelectionEdge.West)
+                || (i == 3 && edge == SelectionEdge.East);
+            _edgeHandles[i].Background = active ? AccentBlue : Palette.TextBright;
+            _edgeHandles[i].BorderBrush = active ? Palette.TextBright : Palette.Ink;
+        }
+
+        bool moveActive = edge == SelectionEdge.Move;
+        _moveGrip.Background = moveActive ? MoveGripHoverBg : MoveGripBg;
+        _moveGrip.BorderBrush = moveActive ? AccentBlue : Palette.Freeze(255, 255, 255, 0x38);
 
         var cursor = CursorFor(edge);
         Cursor = cursor;
         _surface.FrameCursor = cursor;
 
-        // Show Photoshop-style directional arrow badge on hovered/dragged corner or mid-edge handle
         if (edge is SelectionEdge.NorthWest or SelectionEdge.NorthEast or SelectionEdge.SouthEast or SelectionEdge.SouthWest
             or SelectionEdge.North or SelectionEdge.South or SelectionEdge.West or SelectionEdge.East)
         {
@@ -732,9 +872,8 @@ internal sealed class InPlaceEditorWindow : Window
         NativeMethods.GetCursorPos(out var point);
         _adjustScreenX = point.X;
         _adjustScreenY = point.Y;
-        _adjusting = true;
         _session.Document.BeginEdit();
-        UpdateHoveredEdge(edge, pos);
+        UpdateHoveredEdge(edge);
         Mouse.OverrideCursor = CursorFor(edge);
         CaptureMouse();
     }
@@ -747,7 +886,7 @@ internal sealed class InPlaceEditorWindow : Window
                 return;
             var pos = e.GetPosition(_canvas);
             var edge = _toolbar.IsMouseOver ? null : HitAdjust(pos);
-            UpdateHoveredEdge(edge, pos);
+            UpdateHoveredEdge(edge);
             return;
         }
         if (e.LeftButton != MouseButtonState.Pressed)
@@ -760,10 +899,11 @@ internal sealed class InPlaceEditorWindow : Window
             point.Y - _adjustScreenY,
             _session.Document.Source.Width,
             _session.Document.Source.Height);
+        if (next.Equals(_session.Document.View))
+            return;
         _session.Document.PreviewView(next);
-        _toolbar.Sync(_session);
-        Place();
-        _reframe?.Invoke(_session.Document.View);
+        _toolbar.UpdateDimensions(next.Width, next.Height, _session.Document.Backdrop);
+        LayoutElements(measureToolbar: false);
     }
 
     private void FinishAdjust(MouseButtonEventArgs? e)
@@ -774,7 +914,6 @@ internal sealed class InPlaceEditorWindow : Window
             e.Handled = true;
         bool changed = !_session.Document.View.Equals(_adjustStart);
         _adjust = null;
-        _adjusting = false;
         Mouse.OverrideCursor = null;
         if (IsMouseCaptured)
             ReleaseMouseCapture();
@@ -785,7 +924,7 @@ internal sealed class InPlaceEditorWindow : Window
 
         var pos = Mouse.GetPosition(_canvas);
         var edge = _toolbar.IsMouseOver ? null : HitAdjust(pos);
-        UpdateHoveredEdge(edge, pos);
+        UpdateHoveredEdge(edge);
     }
 
     private bool IsInsideShot(Point dip)
@@ -817,7 +956,6 @@ internal sealed class InPlaceEditorWindow : Window
         if (x < -8 || y < -8 || x > width + 8 || y > height + 8)
             return null;
 
-        // Visible "Move" grip pill
         if (_moveGrip.Visibility == Visibility.Visible && _moveGrip.ActualWidth > 0)
         {
             double gx = Canvas.GetLeft(_moveGrip);
@@ -830,7 +968,6 @@ internal sealed class InPlaceEditorWindow : Window
             }
         }
 
-        // Photoshop-style Space+drag anywhere inside the shot moves the entire selection box
         if (IsSpaceMoveHeld() && x >= 0 && y >= 0 && x <= width && y <= height)
             return SelectionEdge.Move;
 
@@ -872,7 +1009,6 @@ internal sealed class InPlaceEditorWindow : Window
         if (x <= edge || y <= edge || x >= width - edge || y >= height - edge)
             return SelectionEdge.Move;
 
-        // In Select tool (V), dragging empty background (not an annotation) moves the whole selection box
         if (_session.Tool == EditorTool.Select && !_surface.IsEditingText && !_surface.HasMarkAt(new Point(x, y)))
             return SelectionEdge.Move;
 

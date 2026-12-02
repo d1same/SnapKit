@@ -9,12 +9,12 @@ public partial class App : System.Windows.Application
     private bool _ownsMutex;
     private AppState? _state;
     private bool _firstRun;
+    private DispatcherTimer? _tempCleanupTimer;
 
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
-        Failsafe.Start();
         DispatcherUnhandledException += OnUnhandled;
         AppDomain.CurrentDomain.UnhandledException += OnDomain;
         TaskScheduler.UnobservedTaskException += OnTask;
@@ -40,6 +40,11 @@ public partial class App : System.Windows.Application
         {
             _mutex = new Mutex(true, Brand.MutexName, out _ownsMutex);
         }
+        catch (UnauthorizedAccessException)
+        {
+            // Another instance in another elevation context already owns the named mutex.
+            _ownsMutex = false;
+        }
         catch
         {
             _ownsMutex = true;
@@ -51,13 +56,16 @@ public partial class App : System.Windows.Application
             return;
         }
 
+        // Start Failsafe only after confirming this is the single active app instance.
+        Failsafe.Start();
+
         var settings = SettingsStore.Load();
         _state = new AppState { Settings = settings };
         _state.Hotkeys = new HotkeyHost(_state);
         _state.Coordinator = new CaptureCoordinator(_state);
         _state.Tray = new TrayHost(_state);
         _state.Hotkeys.RegisterAll();
-        if (settings.StartWithWindows)
+        if (settings.StartWithWindows && !PackagedRuntime.IsPackaged)
         {
             try
             {
@@ -84,6 +92,9 @@ public partial class App : System.Windows.Application
             _ = Task.Run(ReleaseClient.CleanupTempDownloads);
         }
         _ = Task.Run(CleanupTempRecordings);
+        _tempCleanupTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromHours(6) };
+        _tempCleanupTimer.Tick += (_, _) => _ = Task.Run(CleanupTempRecordings);
+        _tempCleanupTimer.Start();
         UpdateCheck.Queue();
     }
 
@@ -116,9 +127,18 @@ public partial class App : System.Windows.Application
     private void OnDomain(object sender, UnhandledExceptionEventArgs e)
     {
         if (e.ExceptionObject is Exception ex)
+        {
+            if (e.IsTerminating)
+            {
+                Failsafe.ReleaseCovers();
+                return;
+            }
             ShowFailure(ex);
+        }
         else
+        {
             Failsafe.ReleaseCovers();
+        }
     }
 
     private static void OnTask(object? sender, UnobservedTaskExceptionEventArgs e)
@@ -144,16 +164,31 @@ public partial class App : System.Windows.Application
 
     private void ShowFailure(Exception exception)
     {
+        void ShowOnUi()
+        {
+            try
+            {
+                Failsafe.ReleaseCovers();
+                var window = new ErrorWindow(exception.ToString());
+                window.Show();
+                window.Activate();
+            }
+            catch
+            {
+                try { _state?.Tray?.Balloon(Brand.Name, exception.Message); } catch { /* tray may be gone */ }
+            }
+        }
+
         try
         {
-            Failsafe.ReleaseCovers();
-            var window = new ErrorWindow(exception.ToString());
-            window.Show();
-            window.Activate();
+            if (Dispatcher.CheckAccess())
+                ShowOnUi();
+            else
+                Dispatcher.BeginInvoke(ShowOnUi);
         }
         catch
         {
-            try { _state?.Tray?.Balloon(Brand.Name, exception.Message); } catch { /* tray may be gone */ }
+            Failsafe.ReleaseCovers();
         }
     }
 
@@ -162,8 +197,13 @@ public partial class App : System.Windows.Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        DispatcherUnhandledException -= OnUnhandled;
+        AppDomain.CurrentDomain.UnhandledException -= OnDomain;
+        TaskScheduler.UnobservedTaskException -= OnTask;
+        _tempCleanupTimer?.Stop();
         UpdateCheck.Stop();
-        _state?.Hotkeys.Dispose();
+        Failsafe.Stop();
+        _state?.Hotkeys?.Dispose();
         _state?.Tray?.Dispose();
         if (_mutex != null)
         {

@@ -17,21 +17,21 @@ internal sealed class RegionRecorder : IScreenRecorder
     private Task? _audioTask;
     private Mp4SinkWriter? _mp4;
     private GifEncoder? _gif;
-    private WasapiCapture? _mic;
-    private WasapiCapture? _loopback;
+    private volatile WasapiCapture? _mic;
+    private volatile WasapiCapture? _loopback;
     private RecordingOptions? _options;
     private string _outputPath = "";
-    private string? _warning;
-    private Exception? _fatalError;
+    private volatile string? _warning;
+    private volatile Exception? _fatalError;
     private volatile bool _paused;
     private volatile IntRect[] _liveBlurRegions = Array.Empty<IntRect>();
     private long _elapsedMs;
     private int _frames;
     private bool _prevLeftDown;
     private bool _prevRightDown;
-    private bool _stopped;
+    private int _stoppedFlag = 1; // 1 = stopped/idle, 0 = running
 
-    public bool IsRecording => _videoTask != null && !_stopped;
+    public bool IsRecording => _videoTask != null && Volatile.Read(ref _stoppedFlag) == 0;
     public bool IsPaused => _paused;
     public TimeSpan Elapsed => TimeSpan.FromMilliseconds(Volatile.Read(ref _elapsedMs));
     public int FramesCaptured => Volatile.Read(ref _frames);
@@ -61,7 +61,7 @@ internal sealed class RegionRecorder : IScreenRecorder
         _options = options with { Width = width, Height = height, Fps = fps };
         _outputPath = outputPath;
         _paused = false;
-        _stopped = false;
+        Volatile.Write(ref _stoppedFlag, 0);
         _warning = null;
         _fatalError = null;
         Volatile.Write(ref _elapsedMs, 0);
@@ -72,65 +72,85 @@ internal sealed class RegionRecorder : IScreenRecorder
         if (!string.IsNullOrEmpty(dir))
             Directory.CreateDirectory(dir);
 
-        if (_options.Format == RecordingFormat.Mp4)
+        try
         {
-            // Initialize Media Foundation & WASAPI strictly on an MTA thread (Task.Run),
-            // matching the MTA apartment of VideoLoop, AudioLoop, and StopAsync finalization.
-            Task.Run(() =>
+            if (_options.Format == RecordingFormat.Mp4)
             {
-                var audioNotes = new List<string>();
-                if (_options.RecordMic)
+                // Initialize Media Foundation & WASAPI strictly on an MTA thread (Task.Run),
+                // matching the MTA apartment of VideoLoop, AudioLoop, and StopAsync finalization.
+                Task.Run(() =>
                 {
-                    _mic = WasapiCapture.TryCreate(loopback: false, out var micErr);
-                    if (_mic == null && !string.IsNullOrWhiteSpace(micErr))
-                        audioNotes.Add(micErr);
-                }
-                if (_options.RecordSystemAudio)
-                {
-                    _loopback = WasapiCapture.TryCreate(loopback: true, out var sysErr);
-                    if (_loopback == null && !string.IsNullOrWhiteSpace(sysErr))
-                        audioNotes.Add(sysErr);
-                }
+                    var audioNotes = new List<string>();
+                    if (_options.RecordMic)
+                    {
+                        _mic = WasapiCapture.TryCreate(loopback: false, out var micErr);
+                        if (_mic == null && !string.IsNullOrWhiteSpace(micErr))
+                            audioNotes.Add(micErr);
+                    }
+                    if (_options.RecordSystemAudio)
+                    {
+                        _loopback = WasapiCapture.TryCreate(loopback: true, out var sysErr);
+                        if (_loopback == null && !string.IsNullOrWhiteSpace(sysErr))
+                            audioNotes.Add(sysErr);
+                    }
 
-                bool wantAudio = _mic != null || _loopback != null;
-                _mp4 = new Mp4SinkWriter(outputPath, width, height, fps, enableAudio: wantAudio);
-                if (!_mp4.HasAudio)
-                {
-                    _mic?.Dispose();
-                    _mic = null;
-                    _loopback?.Dispose();
-                    _loopback = null;
-                    if (!string.IsNullOrWhiteSpace(_mp4.AudioFallbackNote))
-                        audioNotes.Add(_mp4.AudioFallbackNote);
-                }
-                else
-                {
-                    _mic?.Start();
-                    _loopback?.Start();
-                }
+                    bool wantAudio = _mic != null || _loopback != null;
+                    _mp4 = new Mp4SinkWriter(outputPath, width, height, fps, enableAudio: wantAudio);
+                    if (!_mp4.HasAudio)
+                    {
+                        _mic?.Dispose();
+                        _mic = null;
+                        _loopback?.Dispose();
+                        _loopback = null;
+                        if (!string.IsNullOrWhiteSpace(_mp4.AudioFallbackNote))
+                            audioNotes.Add(_mp4.AudioFallbackNote);
+                    }
+                    else
+                    {
+                        _mic?.Start();
+                        _loopback?.Start();
+                    }
 
-                if (audioNotes.Count > 0)
-                    _warning = string.Join(" ", audioNotes);
-            }).GetAwaiter().GetResult();
+                    if (audioNotes.Count > 0)
+                        _warning = string.Join(" ", audioNotes);
+                }).GetAwaiter().GetResult();
+            }
+            else
+            {
+                FileStream? file = null;
+                try
+                {
+                    file = File.Create(outputPath);
+                    _gif = new GifEncoder(file, width, height, leaveOpen: false);
+                }
+                catch
+                {
+                    file?.Dispose();
+                    throw;
+                }
+            }
+
+            _cts = new CancellationTokenSource();
+            var token = _cts.Token;
+            var sharedClock = Stopwatch.StartNew();
+            _videoTask = Task.Run(() => VideoLoop(sharedClock, token), token);
+            if (_mp4 is { HasAudio: true } && (_mic != null || _loopback != null))
+                _audioTask = Task.Run(() => AudioLoop(sharedClock, token), token);
         }
-        else
+        catch
         {
-            var file = File.Create(outputPath);
-            _gif = new GifEncoder(file, width, height, leaveOpen: false);
+            Volatile.Write(ref _stoppedFlag, 1);
+            TeardownResourcesOnMta(finalize: false);
+            TryDeletePartial(outputPath);
+            throw;
         }
-
-        _cts = new CancellationTokenSource();
-        var token = _cts.Token;
-        _videoTask = Task.Run(() => VideoLoop(token), token);
-        if (_mp4 is { HasAudio: true } && (_mic != null || _loopback != null))
-            _audioTask = Task.Run(() => AudioLoop(token), token);
     }
 
     public void SetPaused(bool paused) => _paused = paused;
 
     public async Task<RecordingResult> StopAsync()
     {
-        if (_stopped)
+        if (Interlocked.Exchange(ref _stoppedFlag, 1) == 1)
         {
             long existingSize = File.Exists(_outputPath) ? new FileInfo(_outputPath).Length : 0;
             return new RecordingResult(
@@ -144,76 +164,45 @@ internal sealed class RegionRecorder : IScreenRecorder
                 _warning);
         }
 
-        _stopped = true;
         _cts?.Cancel();
 
-        if (_videoTask != null)
+        var videoTask = _videoTask;
+        _videoTask = null;
+        if (videoTask != null)
         {
-            try { await _videoTask; } catch { /* handled via _fatalError */ }
-            _videoTask = null;
+            try { await videoTask.ConfigureAwait(false); } catch { /* handled via _fatalError */ }
         }
-        if (_audioTask != null)
+        var audioTask = _audioTask;
+        _audioTask = null;
+        if (audioTask != null)
         {
-            try { await _audioTask; } catch { /* cancelled */ }
-            _audioTask = null;
+            try { await audioTask.ConfigureAwait(false); } catch { /* cancelled */ }
         }
 
-        Exception? finalizeError = null;
-        await Task.Run(() =>
-        {
-            _mic?.Dispose();
-            _mic = null;
-            _loopback?.Dispose();
-            _loopback = null;
-
-            if (_mp4 != null)
-            {
-                try
-                {
-                    _mp4.Finish();
-                }
-                catch (Exception ex)
-                {
-                    finalizeError = ex;
-                }
-                finally
-                {
-                    _mp4.Dispose();
-                    _mp4 = null;
-                }
-            }
-
-            if (_gif != null)
-            {
-                try
-                {
-                    _gif.Finish();
-                }
-                catch (Exception ex)
-                {
-                    finalizeError ??= ex;
-                }
-                finally
-                {
-                    _gif.Dispose();
-                    _gif = null;
-                }
-            }
-        });
+        Exception? finalizeError = await Task.Run(() => TeardownResourcesOnMta(finalize: true)).ConfigureAwait(false);
 
         _cts?.Dispose();
         _cts = null;
 
         var error = _fatalError ?? finalizeError;
         if (error != null)
+        {
+            TryDeletePartial(_outputPath);
             throw error;
+        }
 
         if (FramesCaptured == 0)
+        {
+            TryDeletePartial(_outputPath);
             throw new InvalidOperationException("No frames were captured before recording stopped.");
+        }
 
         long bytes = File.Exists(_outputPath) ? new FileInfo(_outputPath).Length : 0;
         if (bytes < 64)
+        {
+            TryDeletePartial(_outputPath);
             throw new InvalidOperationException("The recording file could not be finalized.");
+        }
 
         return new RecordingResult(
             _outputPath,
@@ -228,24 +217,95 @@ internal sealed class RegionRecorder : IScreenRecorder
 
     public void Dispose()
     {
-        if (!_stopped)
-        {
-            try { StopAsync().GetAwaiter().GetResult(); } catch { /* ignore */ }
-        }
+        if (Interlocked.Exchange(ref _stoppedFlag, 1) == 1)
+            return;
+
+        // Safe synchronous teardown that NEVER deadlocks WPF's STA SynchronizationContext.
+        try { _cts?.Cancel(); } catch { }
+        var videoTask = _videoTask;
+        var audioTask = _audioTask;
+        _videoTask = null;
+        _audioTask = null;
+        try { videoTask?.Wait(TimeSpan.FromSeconds(3)); } catch { }
+        try { audioTask?.Wait(TimeSpan.FromSeconds(3)); } catch { }
+        try { Task.Run(() => TeardownResourcesOnMta(finalize: false)).Wait(TimeSpan.FromSeconds(3)); } catch { }
+        try { _cts?.Dispose(); } catch { }
+        _cts = null;
     }
 
-    private void VideoLoop(CancellationToken token)
+    private Exception? TeardownResourcesOnMta(bool finalize)
+    {
+        Exception? finalizeError = null;
+        var mic = _mic;
+        _mic = null;
+        try { mic?.Dispose(); } catch { }
+
+        var loopback = _loopback;
+        _loopback = null;
+        try { loopback?.Dispose(); } catch { }
+
+        if (_mp4 != null)
+        {
+            try
+            {
+                if (finalize)
+                    _mp4.Finish();
+            }
+            catch (Exception ex)
+            {
+                finalizeError = ex;
+            }
+            finally
+            {
+                _mp4.Dispose();
+                _mp4 = null;
+            }
+        }
+
+        if (_gif != null)
+        {
+            try
+            {
+                if (finalize)
+                    _gif.Finish();
+            }
+            catch (Exception ex)
+            {
+                finalizeError ??= ex;
+            }
+            finally
+            {
+                _gif.Dispose();
+                _gif = null;
+            }
+        }
+
+        return finalizeError;
+    }
+
+    private static void TryDeletePartial(string path)
+    {
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(path) && File.Exists(path))
+                File.Delete(path);
+        }
+        catch { /* ignore */ }
+    }
+
+    private void VideoLoop(Stopwatch clock, CancellationToken token)
     {
         try
         {
             var opts = _options!;
             double frameMs = 1000.0 / opts.Fps;
             long frameDuration100Ns = (long)Math.Round(10_000_000.0 / opts.Fps);
-            var clock = Stopwatch.StartNew();
             long pausedTotalMs = 0;
             long pauseStartMs = -1;
             long nextTickMs = 0;
             long lastFrameTimeMs = -1;
+
+            using var captureSession = new ScreenCaptureSession(opts.Width, opts.Height);
 
             while (!token.IsCancellationRequested)
             {
@@ -273,7 +333,7 @@ internal sealed class RegionRecorder : IScreenRecorder
                     continue;
                 }
 
-                var frame = ScreenGrabber.CaptureRect(opts.ScreenX, opts.ScreenY, opts.Width, opts.Height);
+                var frame = captureSession.Capture(opts.ScreenX, opts.ScreenY);
                 var blurs = _liveBlurRegions;
                 if (blurs.Length > 0)
                 {
@@ -292,7 +352,7 @@ internal sealed class RegionRecorder : IScreenRecorder
                 if (_mp4 != null)
                 {
                     long ts100Ns = activeMs * 10_000L;
-                    _mp4.WriteVideoFrame(frame, ts100Ns, Math.Max(frameDuration100Ns, deltaMs * 10_000L));
+                    _mp4.WriteVideoFrame(frame, ts100Ns, frameDuration100Ns);
                 }
                 else if (_gif != null)
                 {
@@ -315,7 +375,7 @@ internal sealed class RegionRecorder : IScreenRecorder
         }
     }
 
-    private void AudioLoop(CancellationToken token)
+    private void AudioLoop(Stopwatch clock, CancellationToken token)
     {
         try
         {
@@ -323,24 +383,37 @@ internal sealed class RegionRecorder : IScreenRecorder
             int chunkBytes = AudioMixer.BytesForMilliseconds(sliceMs);
             long slice100Ns = sliceMs * 10_000L;
             long audioTimestamp100Ns = 0;
-            var clock = Stopwatch.StartNew();
+            long pausedTotalMs = 0;
+            long pauseStartMs = -1;
             long nextTickMs = sliceMs;
+
+            // Discard any packets buffered before the shared clock started.
+            _mic?.DiscardPending();
+            _loopback?.DiscardPending();
 
             while (!token.IsCancellationRequested)
             {
+                long nowMs = clock.ElapsedMilliseconds;
                 if (_paused)
                 {
+                    if (pauseStartMs < 0)
+                        pauseStartMs = nowMs;
                     _mic?.DiscardPending();
                     _loopback?.DiscardPending();
-                    Thread.Sleep(25);
-                    nextTickMs = clock.ElapsedMilliseconds + sliceMs;
+                    Thread.Sleep(20);
                     continue;
                 }
-
-                long now = clock.ElapsedMilliseconds;
-                if (now < nextTickMs)
+                if (pauseStartMs >= 0)
                 {
-                    Thread.Sleep((int)Math.Min(10, nextTickMs - now));
+                    pausedTotalMs += nowMs - pauseStartMs;
+                    pauseStartMs = -1;
+                    nextTickMs = Math.Max(nextTickMs, nowMs - pausedTotalMs + sliceMs);
+                }
+
+                long activeMs = Math.Max(0, nowMs - pausedTotalMs);
+                if (activeMs < nextTickMs)
+                {
+                    Thread.Sleep((int)Math.Min(10, nextTickMs - activeMs));
                     continue;
                 }
 

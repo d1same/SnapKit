@@ -37,7 +37,9 @@ internal static class StartupRegistration
             var task = await StartupTask.GetAsync(PackagedTaskId);
             if (enabled)
             {
-                if (task.State is StartupTaskState.Disabled or StartupTaskState.DisabledByUser)
+                // DisabledByUser cannot be re-enabled programmatically by Windows policy;
+                // only request enable from the initial Disabled state.
+                if (task.State == StartupTaskState.Disabled)
                     await task.RequestEnableAsync();
             }
             else

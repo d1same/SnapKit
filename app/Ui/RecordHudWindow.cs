@@ -451,9 +451,10 @@ internal sealed class RecordHudWindow : Window
             _timer.Stop();
             _drawOverlay.SafeClose();
             _frameWindow.SafeClose();
-            if (_recorder is { IsRecording: true })
+            if (_recorder != null && !_stopping)
             {
                 try { _recorder.Dispose(); } catch { /* ignore */ }
+                _recorder = null;
             }
             _onClosedAll();
         };
@@ -580,7 +581,8 @@ internal sealed class RecordHudWindow : Window
             string tempDir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "SnapKit-recordings");
             Directory.CreateDirectory(tempDir);
             string ext = _format == RecordingFormat.Gif ? ".gif" : ".mp4";
-            string outPath = System.IO.Path.Combine(tempDir, $"{Brand.Name}-{DateTime.Now:yyyyMMdd-HHmmss}{ext}");
+            string suffix = Guid.NewGuid().ToString("N")[..6];
+            string outPath = System.IO.Path.Combine(tempDir, $"{Brand.Name}-{DateTime.Now:yyyyMMdd-HHmmss}-{suffix}{ext}");
 
             int fps = _format == RecordingFormat.Gif
                 ? Math.Clamp(_state.Settings.RecordGifFps, 5, 25)
@@ -701,25 +703,25 @@ internal sealed class RecordHudWindow : Window
     {
         double scale = _monitor.Scale <= 0 ? 1 : _monitor.Scale;
         UpdateLayout();
-        double hudW = ActualWidth > 0 ? ActualWidth : 440;
-        double hudH = ActualHeight > 0 ? ActualHeight : 60;
+        int hudW = Math.Max(100, (int)Math.Round((ActualWidth > 0 ? ActualWidth : 440) * scale));
+        int hudH = Math.Max(32, (int)Math.Round((ActualHeight > 0 ? ActualHeight : 60) * scale));
+        int gap = (int)Math.Round(6 * scale);
 
-        double targetLeft = (_screenX + _rawW / 2.0) / scale - hudW / 2.0;
-        double belowTop = (_screenY + _rawH) / scale + 6;
-        double aboveTop = _screenY / scale - hudH - 6;
+        int targetX = _screenX + (_rawW - hudW) / 2;
+        int belowY = _screenY + _rawH + gap;
+        int aboveY = _screenY - hudH - gap;
 
-        double minLeft = _monitor.X / scale;
-        double maxLeft = _monitor.Right / scale - hudW;
-        double minTop = _monitor.Y / scale;
-        double maxTop = _monitor.Bottom / scale - hudH;
+        int minX = _monitor.X;
+        int maxX = Math.Max(minX, _monitor.Right - hudW);
+        int minY = _monitor.Y;
+        int maxY = Math.Max(minY, _monitor.Bottom - hudH);
 
-        Left = Math.Clamp(targetLeft, minLeft, Math.Max(minLeft, maxLeft));
-        if (belowTop <= maxTop)
-            Top = belowTop;
-        else if (aboveTop >= minTop)
-            Top = aboveTop;
-        else
-            Top = Math.Max(minTop, maxTop);
+        int x = Math.Clamp(targetX, minX, maxX);
+        int y = belowY <= maxY
+            ? belowY
+            : aboveY >= minY ? aboveY : maxY;
+
+        WindowChrome.Place(this, x, y, hudW, hudH, scale, topmost: true, activate: false, inTaskbar: true);
     }
 
     private void SavePrefs()

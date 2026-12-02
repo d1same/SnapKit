@@ -3,14 +3,22 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Shapes;
 
 namespace SnapKit;
 
 internal sealed class ShotSurface : Grid
 {
-    private readonly Image _image = new() { Stretch = Stretch.Fill, IsHitTestVisible = false };
+    private readonly ImageBrush _underlayBrush = new()
+    {
+        Stretch = Stretch.Fill,
+        ViewboxUnits = BrushMappingMode.Absolute
+    };
+    private readonly Rectangle _underlayRect;
     private readonly PaintLayer _paint = new() { IsHitTestVisible = false };
     private readonly Canvas _textLayer = new();
+    private BitmapSource? _underlaySource;
+    private Action? _docChangedHandler;
     private TextBox? _box;
     private Annotation? _draft;
     private Annotation? _editing;
@@ -33,9 +41,12 @@ internal sealed class ShotSurface : Grid
     {
         Document = document;
         Background = Brushes.Transparent;
+        Focusable = true;
+        FocusVisualStyle = null;
         SnapsToDevicePixels = true;
         UseLayoutRounding = true;
-        Children.Add(_image);
+        _underlayRect = new Rectangle { Fill = _underlayBrush, IsHitTestVisible = false };
+        Children.Add(_underlayRect);
         Children.Add(_paint);
         Children.Add(_textLayer);
         _paint.Paint = Paint;
@@ -43,11 +54,30 @@ internal sealed class ShotSurface : Grid
         Width = document.View.Width;
         Height = document.View.Height;
         RefreshImage(force: true);
-        document.Changed += () => Dispatcher.Invoke(OnDocumentChanged);
+        ApplyScalingMode();
+        _docChangedHandler = () =>
+        {
+            if (Dispatcher.CheckAccess())
+                OnDocumentChanged();
+            else
+                Dispatcher.BeginInvoke(OnDocumentChanged);
+        };
+        document.Changed += _docChangedHandler;
         MouseLeftButtonDown += OnDown;
         MouseMove += OnMove;
         MouseLeftButtonUp += OnUp;
         LostMouseCapture += (_, _) => FinishDrag(cancel: false);
+    }
+
+    public void Detach()
+    {
+        if (_docChangedHandler != null)
+        {
+            Document.Changed -= _docChangedHandler;
+            _docChangedHandler = null;
+        }
+        _underlayBrush.ImageSource = null;
+        _underlaySource = null;
     }
 
     public ShotDocument Document { get; }
@@ -87,8 +117,21 @@ internal sealed class ShotSurface : Grid
 
     public void SetPixelScale(double scale)
     {
-        PixelScale = Math.Max(0.05, scale);
+        double next = Math.Max(0.05, scale);
+        if (Math.Abs(PixelScale - next) < 1e-6)
+            return;
+        PixelScale = next;
+        ApplyScalingMode();
         OnDocumentChanged();
+    }
+
+    private void ApplyScalingMode()
+    {
+        var mode = PixelScale >= 0.99 && PixelScale <= 1.01
+            ? BitmapScalingMode.NearestNeighbor
+            : BitmapScalingMode.HighQuality;
+        RenderOptions.SetBitmapScalingMode(_underlayRect, mode);
+        RenderOptions.SetBitmapScalingMode(_underlayBrush, mode);
     }
 
     public void CommitEditing()
@@ -183,14 +226,18 @@ internal sealed class ShotSurface : Grid
 
     private void RefreshImage(bool force)
     {
-        int signature = Document.BlurSignature();
-        if (!force && signature == _blurSig)
-            return;
-        _blurSig = signature;
-        _image.Source = BitmapConvert.ToBitmapSource(Document.ComposeUnderlay());
-        RenderOptions.SetBitmapScalingMode(_image, PixelScale >= 0.99 && PixelScale <= 1.01
-            ? BitmapScalingMode.NearestNeighbor
-            : BitmapScalingMode.HighQuality);
+        int signature = Document.BlurOnlySignature();
+        if (force || signature != _blurSig || _underlaySource == null)
+        {
+            _blurSig = signature;
+            var full = Document.ComposeFullSourceUnderlay(out bool isSharedSource);
+            // If ComposeFullSourceUnderlay returned a freshly allocated blurred clone,
+            // we own its byte[] and avoid a second LOH copy.
+            _underlaySource = BitmapConvert.ToBitmapSource(full, clonePixels: isSharedSource);
+            _underlayBrush.ImageSource = _underlaySource;
+        }
+        // Zero-copy GPU UV crop: moving/resizing View allocates 0 bytes and uploads 0 textures.
+        _underlayBrush.Viewbox = new Rect(Document.View.X, Document.View.Y, Math.Max(1, Document.View.Width), Math.Max(1, Document.View.Height));
     }
 
     private void Paint(DrawingContext dc)
@@ -198,10 +245,11 @@ internal sealed class ShotSurface : Grid
         double zoom = 1.0 / PixelScale;
         dc.PushTransform(new ScaleTransform(zoom, zoom));
         dc.PushTransform(new TranslateTransform(-Document.View.X, -Document.View.Y));
+        var fullSourceBounds = new IntRect(0, 0, Document.Source.Width, Document.Source.Height);
         foreach (var annotation in Document.Annotations)
         {
             bool hideText = _editing != null && annotation.Id == _editing.Id;
-            AnnotationPainter.Draw(dc, annotation, hideText, _image.Source, Document.View);
+            AnnotationPainter.Draw(dc, annotation, hideText, _underlaySource, fullSourceBounds);
             if (_selected == annotation.Id)
                 DrawSelection(dc, annotation);
         }
@@ -210,10 +258,10 @@ internal sealed class ShotSurface : Grid
             if (_draft.Kind == AnnotationKind.Blur || _cropping)
                 DrawDraftBox(dc, _draft);
             else
-                AnnotationPainter.Draw(dc, _draft, _editing != null && _draft.Id == _editing.Id, _image.Source, Document.View);
+                AnnotationPainter.Draw(dc, _draft, _editing != null && _draft.Id == _editing.Id, _underlaySource, fullSourceBounds);
         }
         if (_editing != null && _editIsNew)
-            AnnotationPainter.Draw(dc, _editing, hideText: true, _image.Source, Document.View);
+            AnnotationPainter.Draw(dc, _editing, hideText: true, _underlaySource, fullSourceBounds);
         AnnotationPainter.DrawSpotlight(dc, Document, _draft);
         dc.Pop();
         dc.Pop();

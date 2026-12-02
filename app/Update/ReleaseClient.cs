@@ -48,18 +48,41 @@ internal static class ReleaseClient
         return left > right;
     }
 
+    private static readonly HttpClient SharedHttp = CreateHttpClient();
+
+    private static HttpClient CreateHttpClient()
+    {
+        var handler = new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(10) };
+        var client = new HttpClient(handler) { Timeout = TimeSpan.FromMinutes(5) };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("SnapKit/" + Display);
+        return client;
+    }
+
+    private static bool IsTrustedGitHubUrl(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
+            return false;
+        if (!string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+            return false;
+        string host = uri.Host;
+        return host.Equals("github.com", StringComparison.OrdinalIgnoreCase)
+            || host.EndsWith(".github.com", StringComparison.OrdinalIgnoreCase)
+            || host.EndsWith(".githubusercontent.com", StringComparison.OrdinalIgnoreCase);
+    }
+
     public static async Task<ReleaseInfo?> LatestAsync(CancellationToken token = default)
     {
-        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
-        http.DefaultRequestHeaders.UserAgent.ParseAdd("SnapKit/" + Display);
-        http.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
-        using var response = await http.GetAsync(
-            $"https://api.github.com/repos/{Owner}/{Repo}/releases/latest",
-            token);
+        if (PackagedRuntime.IsPackaged)
+            return null;
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
+        cts.CancelAfter(TimeSpan.FromSeconds(10));
+        using var req = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/repos/{Owner}/{Repo}/releases/latest");
+        req.Headers.Accept.ParseAdd("application/vnd.github+json");
+        using var response = await SharedHttp.SendAsync(req, cts.Token).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
             return null;
 
-        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(token));
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false));
         var root = document.RootElement;
         var tag = root.TryGetProperty("tag_name", out var tagValue) ? tagValue.GetString() : null;
         if (string.IsNullOrWhiteSpace(tag) || !Version.TryParse(tag.Trim().TrimStart('v', 'V').Split('-', '+')[0], out var version))
@@ -80,7 +103,7 @@ internal static class ReleaseClient
             long size = asset.TryGetProperty("size", out var sizeValue) && sizeValue.TryGetInt64(out var parsedSize)
                 ? parsedSize
                 : 0;
-            if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(url))
+            if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(url) || !IsTrustedGitHubUrl(url))
                 continue;
             if (name.Contains("win-x64", StringComparison.OrdinalIgnoreCase) && name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
                 return new ReleaseInfo(version, url, tag, notes, htmlUrl, size);
@@ -94,6 +117,11 @@ internal static class ReleaseClient
         IProgress<DownloadProgress>? progress,
         CancellationToken token = default)
     {
+        if (PackagedRuntime.IsPackaged)
+            throw new InvalidOperationException("Microsoft Store installs are updated automatically by the Microsoft Store.");
+        if (!IsTrustedGitHubUrl(info.AssetUrl))
+            throw new InvalidOperationException("Refused to download update from an untrusted host.");
+
         string safeTag = SanitizeTag(info.Tag);
         string folder = Path.Combine(TempRoot, safeTag);
         Directory.CreateDirectory(folder);
@@ -107,13 +135,11 @@ internal static class ReleaseClient
 
         try
         {
-            using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
-            http.DefaultRequestHeaders.UserAgent.ParseAdd("SnapKit/" + Display);
-            using var response = await http.GetAsync(info.AssetUrl, HttpCompletionOption.ResponseHeadersRead, token);
+            using var response = await SharedHttp.GetAsync(info.AssetUrl, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
 
             long? totalBytes = response.Content.Headers.ContentLength ?? (info.AssetSize > 0 ? info.AssetSize : null);
-            await using (var remote = await response.Content.ReadAsStreamAsync(token))
+            await using (var remote = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false))
             await using (var local = File.Create(partPath))
             {
                 var buffer = new byte[65536];
@@ -122,9 +148,9 @@ internal static class ReleaseClient
                 int lastPercent = -1;
 
                 int read;
-                while ((read = await remote.ReadAsync(buffer, token)) > 0)
+                while ((read = await remote.ReadAsync(buffer, token).ConfigureAwait(false)) > 0)
                 {
-                    await local.WriteAsync(buffer.AsMemory(0, read), token);
+                    await local.WriteAsync(buffer.AsMemory(0, read), token).ConfigureAwait(false);
                     readTotal += read;
 
                     double? pct = totalBytes is > 0
@@ -140,11 +166,10 @@ internal static class ReleaseClient
                     }
                 }
 
-                await local.FlushAsync(token);
+                await local.FlushAsync(token).ConfigureAwait(false);
                 progress?.Report(new DownloadProgress("Downloading " + info.Tag + "…", 100, readTotal, totalBytes ?? readTotal));
             }
 
-            // Atomic commit from .part to final versioned zip
             File.Move(partPath, zipPath, overwrite: true);
         }
         catch
@@ -154,16 +179,22 @@ internal static class ReleaseClient
         }
 
         progress?.Report(new DownloadProgress("Unpacking update…", null, 0, null));
-        if (Directory.Exists(extractDir))
+        // Run zip extraction & 100MB copy strictly on a background thread (never freeze UI / WH_KEYBOARD_LL).
+        await Task.Run(() =>
         {
-            try { Directory.Delete(extractDir, recursive: true); } catch { /* overwrite below */ }
-        }
-        Directory.CreateDirectory(extractDir);
-        ZipFile.ExtractToDirectory(zipPath, extractDir, overwriteFiles: true);
-        string? found = Directory.EnumerateFiles(extractDir, Brand.Name + ".exe", SearchOption.AllDirectories).FirstOrDefault();
-        if (string.IsNullOrWhiteSpace(found))
-            throw new InvalidOperationException("The update did not contain " + Brand.Name + ".exe.");
-        File.Copy(found, exePath, overwrite: true);
+            token.ThrowIfCancellationRequested();
+            if (Directory.Exists(extractDir))
+            {
+                try { Directory.Delete(extractDir, recursive: true); } catch { /* overwrite below */ }
+            }
+            Directory.CreateDirectory(extractDir);
+            ZipFile.ExtractToDirectory(zipPath, extractDir, overwriteFiles: true);
+            token.ThrowIfCancellationRequested();
+            string? found = Directory.EnumerateFiles(extractDir, Brand.Name + ".exe", SearchOption.AllDirectories).FirstOrDefault();
+            if (string.IsNullOrWhiteSpace(found))
+                throw new InvalidOperationException("The update did not contain " + Brand.Name + ".exe.");
+            File.Copy(found, exePath, overwrite: true);
+        }, token).ConfigureAwait(false);
         return exePath;
     }
 
@@ -178,9 +209,15 @@ internal static class ReleaseClient
             {
                 try
                 {
-                    if (!string.IsNullOrEmpty(currentProcess)
-                        && currentProcess.StartsWith(entry, StringComparison.OrdinalIgnoreCase))
-                        continue;
+                    if (!string.IsNullOrEmpty(currentProcess))
+                    {
+                        string entryPrefix = entry.EndsWith(Path.DirectorySeparatorChar)
+                            ? entry
+                            : entry + Path.DirectorySeparatorChar;
+                        if (string.Equals(currentProcess, entry, StringComparison.OrdinalIgnoreCase)
+                            || currentProcess.StartsWith(entryPrefix, StringComparison.OrdinalIgnoreCase))
+                            continue;
+                    }
                     if (Directory.Exists(entry))
                         Directory.Delete(entry, recursive: true);
                     else if (File.Exists(entry))
@@ -212,7 +249,10 @@ internal static class ReleaseClient
     private static string SanitizeTag(string tag)
     {
         var chars = tag.Trim().Select(c => char.IsLetterOrDigit(c) || c is '.' or '-' or '_' ? c : '_').ToArray();
-        return chars.Length == 0 ? "latest" : new string(chars);
+        string cleaned = new string(chars).Trim('.');
+        while (cleaned.Contains("..", StringComparison.Ordinal))
+            cleaned = cleaned.Replace("..", "_", StringComparison.Ordinal);
+        return string.IsNullOrWhiteSpace(cleaned) ? "latest" : cleaned;
     }
 }
 
@@ -270,7 +310,9 @@ internal static class UpdateCheck
 
     public static async Task<ReleaseInfo?> CheckAsync(CancellationToken token = default)
     {
-        var info = await ReleaseClient.LatestAsync(token);
+        if (PackagedRuntime.IsPackaged)
+            return null;
+        var info = await ReleaseClient.LatestAsync(token).ConfigureAwait(false);
         if (info != null && ReleaseClient.IsNewer(info.Version))
             NotifyAvailable(info);
         return info;

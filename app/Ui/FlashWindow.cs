@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 
@@ -17,7 +18,16 @@ internal sealed class FlashWindow : Window
         IsHitTestVisible = false;
         ShowActivated = false;
         SourceInitialized += (_, _) =>
+        {
             WindowChrome.Place(this, monitor.X, monitor.Y, monitor.Width, monitor.Height, monitor.Scale, topmost: true, activate: false);
+            var hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd != IntPtr.Zero)
+            {
+                long ex = NativeMethods.GetWindowLongPtr(hwnd, NativeMethods.GwlExStyle).ToInt64();
+                ex |= NativeMethods.WsExTransparent | NativeMethods.WsExNoActivate;
+                NativeMethods.SetWindowLongPtr(hwnd, NativeMethods.GwlExStyle, new IntPtr(ex));
+            }
+        };
         Loaded += (_, _) =>
         {
             var animation = new DoubleAnimation(0.18, 0, TimeSpan.FromMilliseconds(140));

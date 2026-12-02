@@ -13,10 +13,19 @@ public sealed class GifEncoder : IDisposable
     private readonly bool _leaveOpen;
     private readonly int _width;
     private readonly int _height;
+    private readonly int[] _counts = new int[32768];
+    private readonly byte[] _lut = new byte[32768];
+    private readonly byte[] _palette = new byte[256 * 3];
+    private readonly int[] _hashKeys = new int[8192];
+    private readonly short[] _hashVals = new short[8192];
+    private readonly List<int> _active = new(1024);
+    private readonly List<ColorBox> _boxes = new(255);
+    private byte[]? _indices;
     private bool _headerWritten;
     private bool _finished;
     private byte[]? _previousBgra;
     private byte[]? _pendingBgra;
+    private bool _hasPending;
     private int _pendingDelayCs;
 
     public int FrameCount { get; private set; }
@@ -27,6 +36,8 @@ public sealed class GifEncoder : IDisposable
             throw new ArgumentOutOfRangeException(nameof(width), "GIF dimensions must be positive.");
         if (width > ushort.MaxValue || height > ushort.MaxValue)
             throw new ArgumentOutOfRangeException(nameof(width), "GIF dimensions exceed 65535.");
+        if ((long)width * height * 4 > int.MaxValue)
+            throw new ArgumentOutOfRangeException(nameof(width), "GIF pixel buffer exceeds maximum supported size.");
         _stream = stream ?? throw new ArgumentNullException(nameof(stream));
         _width = width;
         _height = height;
@@ -41,17 +52,19 @@ public sealed class GifEncoder : IDisposable
             throw new ArgumentException("Frame dimensions must match GIF dimensions.", nameof(frame));
 
         int delayCs = Math.Clamp((int)Math.Round(delayMilliseconds / 10.0), 2, 6000);
-        if (_pendingBgra != null && BuffersEqual(_pendingBgra, frame.Pixels))
+        if (_hasPending && _pendingBgra != null && RgbBuffersEqual(_pendingBgra, frame.Pixels))
         {
             _pendingDelayCs = Math.Min(65000, _pendingDelayCs + delayCs);
             return;
         }
 
-        if (_pendingBgra != null)
+        if (_hasPending)
             FlushPending();
 
-        _pendingBgra = new byte[frame.Pixels.Length];
+        if (_pendingBgra == null || _pendingBgra.Length != frame.Pixels.Length)
+            _pendingBgra = new byte[frame.Pixels.Length];
         Buffer.BlockCopy(frame.Pixels, 0, _pendingBgra, 0, frame.Pixels.Length);
+        _hasPending = true;
         _pendingDelayCs = delayCs;
     }
 
@@ -59,7 +72,7 @@ public sealed class GifEncoder : IDisposable
     {
         if (_finished)
             return;
-        if (_pendingBgra != null)
+        if (_hasPending)
             FlushPending();
         if (!_headerWritten)
             WriteHeader();
@@ -84,11 +97,11 @@ public sealed class GifEncoder : IDisposable
 
     private void FlushPending()
     {
-        if (_pendingBgra == null)
+        if (!_hasPending || _pendingBgra == null)
             return;
         var current = _pendingBgra;
         int delayCs = _pendingDelayCs;
-        _pendingBgra = null;
+        _hasPending = false;
 
         if (!_headerWritten)
             WriteHeader();
@@ -106,10 +119,14 @@ public sealed class GifEncoder : IDisposable
 
         int dw = x1 - x0;
         int dh = y1 - y0;
+        int pixelCount = dw * dh;
 
         // Quantize changed pixels inside the dirty rect into up to 255 colors (index 255 = transparent).
-        var palette = BuildPalette(current, _previousBgra, _width, x0, y0, dw, dh, useDelta, out var lut);
-        var indices = new byte[dw * dh];
+        BuildPalette(current, _previousBgra, _width, x0, y0, dw, dh, useDelta);
+        if (_indices == null || _indices.Length < pixelCount)
+            _indices = new byte[pixelCount];
+        var indices = _indices;
+        var lut = _lut;
         int dst = 0;
         for (int y = y0; y < y1; y++)
         {
@@ -134,11 +151,12 @@ public sealed class GifEncoder : IDisposable
 
         WriteGraphicControlExtension(delayCs, useDelta);
         WriteImageDescriptor(x0, y0, dw, dh);
-        _stream.Write(palette, 0, palette.Length);
-        WriteLzwData(indices);
+        _stream.Write(_palette, 0, _palette.Length);
+        WriteLzwData(indices, pixelCount);
 
+        // Swap reusable frame buffers instead of reallocating per frame.
         _previousBgra ??= new byte[current.Length];
-        Buffer.BlockCopy(current, 0, _previousBgra, 0, current.Length);
+        (_previousBgra, _pendingBgra) = (_pendingBgra, _previousBgra);
         FrameCount++;
     }
 
@@ -192,11 +210,20 @@ public sealed class GifEncoder : IDisposable
         _stream.WriteByte((byte)((value >> 8) & 0xFF));
     }
 
-    private static bool BuffersEqual(byte[] a, byte[] b)
+    private static bool RgbBuffersEqual(byte[] a, byte[] b)
     {
         if (a.Length != b.Length)
             return false;
-        return a.AsSpan().SequenceEqual(b.AsSpan());
+        // Fast path when exact bytes match (including alpha)
+        if (a.AsSpan().SequenceEqual(b.AsSpan()))
+            return true;
+        // Fallback ignoring alpha channel (GIF frames are opaque/binary transparent)
+        for (int i = 0; i + 2 < a.Length; i += 4)
+        {
+            if (a[i] != b[i] || a[i + 1] != b[i + 1] || a[i + 2] != b[i + 2])
+                return false;
+        }
+        return true;
     }
 
     private static bool FindDirtyBounds(byte[] prev, byte[] curr, int w, int h, out int x0, out int y0, out int x1, out int y1)
@@ -229,7 +256,7 @@ public sealed class GifEncoder : IDisposable
         return true;
     }
 
-    private static byte[] BuildPalette(
+    private void BuildPalette(
         byte[] curr,
         byte[]? prev,
         int fullWidth,
@@ -237,13 +264,14 @@ public sealed class GifEncoder : IDisposable
         int y0,
         int dw,
         int dh,
-        bool useDelta,
-        out byte[] lut)
+        bool useDelta)
     {
-        // 5-bit per channel RGB histogram (32,768 buckets)
-        var counts = new int[32768];
-        var active = new List<int>(1024);
-        int step = dw * dh > 400_000 ? 2 : 1;
+        // 5-bit per channel RGB histogram (32,768 buckets) — reused across frames
+        var counts = _counts;
+        Array.Clear(counts);
+        var active = _active;
+        active.Clear();
+        int step = (long)dw * dh > 400_000 ? 2 : 1;
 
         for (int y = y0; y < y0 + dh; y += step)
         {
@@ -265,25 +293,26 @@ public sealed class GifEncoder : IDisposable
         }
 
         // Median-cut down to at most 255 buckets (index 255 reserved for transparency)
-        var boxes = new List<ColorBox>(255);
+        var boxes = _boxes;
+        boxes.Clear();
         if (active.Count == 0)
         {
             active.Add(0);
             counts[0] = 1;
         }
-        boxes.Add(ColorBox.Create(active, counts));
+        boxes.Add(ColorBox.Create(new List<int>(active), counts));
 
         while (boxes.Count < 255)
         {
             int bestIndex = -1;
-            int bestScore = 0;
+            long bestScore = 0;
             for (int i = 0; i < boxes.Count; i++)
             {
                 var box = boxes[i];
                 if (box.Keys.Count <= 1)
                     continue;
                 int span = box.MaxSpan;
-                int score = span * box.Population;
+                long score = (long)span * box.Population;
                 if (score > bestScore)
                 {
                     bestScore = score;
@@ -299,7 +328,8 @@ public sealed class GifEncoder : IDisposable
             boxes.Add(right);
         }
 
-        var palette = new byte[256 * 3];
+        var palette = _palette;
+        Array.Clear(palette);
         var palR = new int[boxes.Count];
         var palG = new int[boxes.Count];
         var palB = new int[boxes.Count];
@@ -316,7 +346,7 @@ public sealed class GifEncoder : IDisposable
         }
 
         // Direct bucket lookup for all sampled keys, plus nearest-neighbor fallback for unsampled keys
-        lut = new byte[32768];
+        var lut = _lut;
         if (step > 1)
             Array.Fill(lut, (byte)0xFF);
         for (int i = 0; i < boxes.Count; i++)
@@ -343,8 +373,6 @@ public sealed class GifEncoder : IDisposable
                 }
             }
         }
-
-        return palette;
     }
 
     private static byte NearestColor(int r, int g, int b, int[] palR, int[] palG, int[] palB)
@@ -368,7 +396,7 @@ public sealed class GifEncoder : IDisposable
         return (byte)best;
     }
 
-    private void WriteLzwData(byte[] indices)
+    private void WriteLzwData(byte[] indices, int length)
     {
         const int minCodeSize = 8;
         const int clearCode = 1 << minCodeSize;      // 256
@@ -378,8 +406,8 @@ public sealed class GifEncoder : IDisposable
         _stream.WriteByte(minCodeSize);
 
         var writer = new SubBlockBitWriter(_stream);
-        var hashKeys = new int[8192];
-        var hashVals = new short[8192];
+        var hashKeys = _hashKeys;
+        var hashVals = _hashVals;
         Array.Fill(hashKeys, -1);
 
         int codeSize = minCodeSize + 1;
@@ -387,7 +415,7 @@ public sealed class GifEncoder : IDisposable
 
         writer.Write(clearCode, codeSize);
 
-        if (indices.Length == 0)
+        if (length == 0)
         {
             writer.Write(endOfInfo, codeSize);
             writer.Flush();
@@ -395,7 +423,7 @@ public sealed class GifEncoder : IDisposable
         }
 
         int prefix = indices[0];
-        for (int i = 1; i < indices.Length; i++)
+        for (int i = 1; i < length; i++)
         {
             int k = indices[i];
             int combined = (prefix << 8) | k;
@@ -426,6 +454,9 @@ public sealed class GifEncoder : IDisposable
         }
 
         writer.Write(prefix, codeSize);
+        // When the final code causes the decoder's table to hit 2^codeSize, the decoder bumps codeSize before reading EOI.
+        if (nextCode == (1 << codeSize) && codeSize < 12)
+            codeSize++;
         writer.Write(endOfInfo, codeSize);
         writer.Flush();
     }
@@ -563,7 +594,7 @@ public sealed class GifEncoder : IDisposable
             long sr = 0, sg = 0, sb = 0, total = 0;
             foreach (int k in Keys)
             {
-                int w = counts[k];
+                long w = counts[k];
                 sr += (((k >> 10) & 31) * 255 / 31) * w;
                 sg += (((k >> 5) & 31) * 255 / 31) * w;
                 sb += ((k & 31) * 255 / 31) * w;

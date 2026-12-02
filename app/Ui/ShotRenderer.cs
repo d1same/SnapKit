@@ -12,9 +12,12 @@ internal static class ShotRenderer
         var underlay = document.ComposeUnderlay();
         int width = Math.Max(1, underlay.Width);
         int height = Math.Max(1, underlay.Height);
-        var pixels = new byte[width * height * 4];
-        int count = Math.Min(pixels.Length, underlay.Pixels.Length);
-        Buffer.BlockCopy(underlay.Pixels, 0, pixels, 0, count);
+        // ComposeUnderlay() always returns a fresh buffer owned by this call; reuse it directly.
+        byte[] pixels = underlay.Pixels.Length == width * height * 4
+            ? underlay.Pixels
+            : new byte[width * height * 4];
+        if (!ReferenceEquals(pixels, underlay.Pixels))
+            Buffer.BlockCopy(underlay.Pixels, 0, pixels, 0, Math.Min(pixels.Length, underlay.Pixels.Length));
 
         // Marks are painted on their own layer and blended on top. Drawing the photo
         // through a render target shifts its colors.
@@ -226,9 +229,9 @@ internal static class ShotRenderer
                 continue;
             }
             int keep = 255 - alpha;
-            dest[i] = (byte)(src[i] + (dest[i] * keep + 127) / 255);
-            dest[i + 1] = (byte)(src[i + 1] + (dest[i + 1] * keep + 127) / 255);
-            dest[i + 2] = (byte)(src[i + 2] + (dest[i + 2] * keep + 127) / 255);
+            dest[i] = (byte)Math.Min(255, src[i] + (dest[i] * keep + 127) / 255);
+            dest[i + 1] = (byte)Math.Min(255, src[i + 1] + (dest[i + 1] * keep + 127) / 255);
+            dest[i + 2] = (byte)Math.Min(255, src[i + 2] + (dest[i + 2] * keep + 127) / 255);
             dest[i + 3] = 255;
         }
     }

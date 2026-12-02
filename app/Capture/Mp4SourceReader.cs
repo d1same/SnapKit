@@ -64,6 +64,8 @@ internal sealed class Mp4SourceReader : IDisposable
     public int Height { get; private set; }
     public int Fps { get; private set; } = 30;
     public bool HasAudio { get; private set; }
+    private bool _videoEnded;
+    private bool _audioEnded;
 
     public DecodedSample ReadNext()
     {
@@ -86,7 +88,18 @@ internal sealed class Mp4SourceReader : IDisposable
                     RefreshVideoGeometry();
 
                 if ((flags & MfSourceReaderFlagEndOfStream) != 0)
-                    return new DecodedSample(DecodedSampleKind.EndOfStream, timestamp, 0, null, null);
+                {
+                    if (streamIndex == _videoStream)
+                        _videoEnded = true;
+                    else if (HasAudio && streamIndex == _audioStream)
+                        _audioEnded = true;
+                    else
+                        return new DecodedSample(DecodedSampleKind.EndOfStream, timestamp, 0, null, null);
+
+                    if (_videoEnded && (!HasAudio || _audioEnded))
+                        return new DecodedSample(DecodedSampleKind.EndOfStream, timestamp, 0, null, null);
+                    continue;
+                }
 
                 if (sample == null)
                     continue;
@@ -246,8 +259,14 @@ internal sealed class Mp4SourceReader : IDisposable
             try
             {
                 int absStride = _videoStride == 0 ? Width * 4 : Math.Abs(_videoStride);
-                if (curLen < (uint)(absStride * Height))
+                long required = (long)absStride * (Height - 1) + Width * 4L;
+                if (curLen < (ulong)required)
+                {
                     absStride = Width * 4;
+                    required = (long)absStride * Height;
+                    if (curLen < (ulong)required)
+                        return null;
+                }
 
                 var frame = new PixelBuffer(Width, Height);
                 int rowCopy = Math.Min(Width * 4, absStride);

@@ -46,10 +46,19 @@ public static class ShapeMath
     {
         if (points.Count == 0)
             return (0, 0, 0, 0);
-        double minX = points.Min(p => p.X);
-        double minY = points.Min(p => p.Y);
-        double maxX = points.Max(p => p.X);
-        double maxY = points.Max(p => p.Y);
+        double minX = points[0].X;
+        double maxX = minX;
+        double minY = points[0].Y;
+        double maxY = minY;
+        for (int i = 1; i < points.Count; i++)
+        {
+            double px = points[i].X;
+            double py = points[i].Y;
+            if (px < minX) minX = px;
+            if (px > maxX) maxX = px;
+            if (py < minY) minY = py;
+            if (py > maxY) maxY = py;
+        }
         return (minX - pad, minY - pad, Math.Max(1, maxX - minX) + pad * 2, Math.Max(1, maxY - minY) + pad * 2);
     }
 

@@ -110,6 +110,11 @@ internal static class ShotMenu
             pause?.Dispose();
             pause = null;
         };
+        owner.Closed += (_, _) =>
+        {
+            pause?.Dispose();
+            pause = null;
+        };
         host.ContextMenu = menu;
     }
 }

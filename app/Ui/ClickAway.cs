@@ -15,6 +15,7 @@ internal static class ClickAway
     {
         public int Paused;
         public bool SawActive;
+        public bool ClosedHooked;
         public long OpenedAt = Environment.TickCount64;
     }
 
@@ -26,6 +27,7 @@ internal static class ClickAway
     public static void Attach(Window window, Action close, Func<bool> enabled)
     {
         var state = Windows.GetOrCreateValue(window);
+        EnsureClosedHook(window, state);
         window.Activated += (_, _) => state.SawActive = true;
         window.Deactivated += (_, _) =>
         {
@@ -45,9 +47,25 @@ internal static class ClickAway
     public static IDisposable Pause(Window window)
     {
         var state = Windows.GetOrCreateValue(window);
+        EnsureClosedHook(window, state);
         state.Paused++;
         _globalPaused++;
         return new Resume(state);
+    }
+
+    private static void EnsureClosedHook(Window window, State state)
+    {
+        if (state.ClosedHooked)
+            return;
+        state.ClosedHooked = true;
+        window.Closed += (_, _) =>
+        {
+            if (state.Paused > 0)
+            {
+                _globalPaused = Math.Max(0, _globalPaused - state.Paused);
+                state.Paused = 0;
+            }
+        };
     }
 
     private static bool MenuIsOpen(DependencyObject node)

@@ -199,19 +199,20 @@ internal sealed class StepGuideRecorder : Window
         var mon = MonitorQuery.UnderCursor();
         double scale = mon.Scale <= 0 ? 1 : mon.Scale;
         UpdateLayout();
-        double w = ActualWidth > 0 ? ActualWidth : 440;
-        Left = mon.X / scale + Math.Max(12, (mon.Width / scale - w) * 0.5);
-        Top = mon.Y / scale + 14;
+        int widthPx = Math.Max(320, (int)Math.Ceiling((ActualWidth > 0 ? ActualWidth : 440) * scale));
+        int heightPx = Math.Max(40, (int)Math.Ceiling((ActualHeight > 0 ? ActualHeight : 48) * scale));
+        int x = mon.X + Math.Max(12, (mon.Width - widthPx) / 2);
+        int y = mon.Y + (int)Math.Ceiling(14 * scale);
+        WindowChrome.Place(this, x, y, widthPx, heightPx, scale, topmost: true, activate: false, updateFrame: false);
     }
 
     private void InstallHook()
     {
         if (_hook != IntPtr.Zero)
             return;
-        using var proc = Process.GetCurrentProcess();
-        using var mod = proc.MainModule;
-        IntPtr hMod = NativeMethods.GetModuleHandle(mod?.ModuleName);
-        _hook = NativeMethods.SetWindowsHookEx(NativeMethods.WhMouseLl, _mouseProc, hMod, 0);
+        _hook = NativeMethods.SetWindowsHookEx(NativeMethods.WhMouseLl, _mouseProc, NativeMethods.GetModuleHandle(null), 0);
+        if (_hook == IntPtr.Zero)
+            _state.Tray?.Balloon(Brand.Name, "Step-by-step click capture hook could not be installed.");
     }
 
     private void UninstallHook()

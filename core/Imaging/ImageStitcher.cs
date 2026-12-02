@@ -146,9 +146,15 @@ public static class ImageStitcher
 
     public static ScrollMatch FindScroll(PixelBuffer previous, PixelBuffer next, ChangeBand band, int ignoreRightPx = 0)
     {
-        int rows = band.Height;
-        if (rows < 8 || previous.Width != next.Width || previous.Height != next.Height)
+        if (previous.Width != next.Width || previous.Height != next.Height)
             return new ScrollMatch(false, 0, double.MaxValue);
+
+        int top = Math.Clamp(band.Top, 0, previous.Height);
+        int bottom = Math.Clamp(band.Bottom, top, previous.Height);
+        int rows = bottom - top;
+        if (rows < 8)
+            return new ScrollMatch(false, 0, double.MaxValue);
+        band = new ChangeBand(top, bottom, band.Left, band.Right);
 
         int xLimit = EffectiveRight(previous.Width, ignoreRightPx);
 
@@ -309,6 +315,43 @@ public static class ImageStitcher
         return result;
     }
 
+    /// <summary>
+    /// Single-allocation O(N) composition of a header, initial content slice, appended delta strips, and optional footer.
+    /// Avoids quadratic LOH reallocations during long scrolling captures.
+    /// </summary>
+    public static PixelBuffer ComposeStrips(
+        PixelBuffer? header,
+        PixelBuffer firstContent,
+        IReadOnlyList<PixelBuffer> strips,
+        PixelBuffer? footer)
+    {
+        long totalHeight = (header?.Height ?? 0) + (long)firstContent.Height + (footer?.Height ?? 0);
+        for (int i = 0; i < strips.Count; i++)
+            totalHeight += strips[i].Height;
+        int height = checked((int)Math.Max(1, totalHeight));
+        int width = firstContent.Width;
+        var result = new PixelBuffer(width, height);
+        int y = 0;
+        if (header is { Height: > 0 })
+        {
+            result.CopyPixelsFrom(header, 0, 0, 0, y, Math.Min(width, header.Width), header.Height);
+            y += header.Height;
+        }
+        result.CopyPixelsFrom(firstContent, 0, 0, 0, y, width, firstContent.Height);
+        y += firstContent.Height;
+        for (int i = 0; i < strips.Count; i++)
+        {
+            var strip = strips[i];
+            if (strip.Height <= 0)
+                continue;
+            result.CopyPixelsFrom(strip, 0, 0, 0, y, Math.Min(width, strip.Width), strip.Height);
+            y += strip.Height;
+        }
+        if (footer is { Height: > 0 })
+            result.CopyPixelsFrom(footer, 0, 0, 0, y, Math.Min(width, footer.Width), footer.Height);
+        return result;
+    }
+
     /// <summary>Stitch a sequence of same-sized frames. Used by tests and offline stitching.</summary>
     public static PixelBuffer StitchFrames(IReadOnlyList<PixelBuffer> frames, int ignoreRightPx = 0)
     {
@@ -323,7 +366,8 @@ public static class ImageStitcher
 
         PixelBuffer? header = band.Top > 0 ? frames[0].Crop(0, 0, frames[0].Width, band.Top) : null;
         int footerHeight = frames[0].Height - band.Bottom;
-        var content = frames[0].Crop(0, band.Top, frames[0].Width, band.Height);
+        var firstContent = frames[0].Crop(0, band.Top, frames[0].Width, band.Height);
+        var strips = new List<PixelBuffer>(frames.Count);
 
         var previous = frames[0];
         for (int i = 1; i < frames.Count; i++)
@@ -333,14 +377,16 @@ public static class ImageStitcher
             var match = FindScroll(previous, frames[i], band, ignoreRightPx);
             if (!match.Success)
                 break;
-            content = AppendNewRows(content, frames[i], band, match.Delta);
+            int delta = Math.Min(match.Delta, band.Height);
+            if (delta > 0)
+                strips.Add(frames[i].Crop(0, band.Bottom - delta, frames[i].Width, delta));
             previous = frames[i];
         }
 
         // Take footer from the final stitched frame so end-of-page content that scrolled into
         // originally-blank bottom rows is preserved cleanly (and fixed footers remain identical).
         PixelBuffer? footer = footerHeight > 0 ? previous.Crop(0, band.Bottom, previous.Width, footerHeight) : null;
-        return Compose(header, content, footer);
+        return ComposeStrips(header, firstContent, strips, footer);
     }
 
     private static int EffectiveRight(int width, int ignoreRightPx)

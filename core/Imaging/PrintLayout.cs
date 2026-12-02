@@ -25,8 +25,9 @@ public static class PrintLayout
         if (imageWidth <= 0 || imageHeight <= 0 || printableWidth <= 1 || printableHeight <= 1)
             return Array.Empty<PrintPageSlice>();
 
-        double safeMarginX = Math.Min(margin, printableWidth * 0.12);
-        double safeMarginY = Math.Min(margin, printableHeight * 0.12);
+        double clampedMargin = Math.Max(0.0, margin);
+        double safeMarginX = Math.Min(clampedMargin, printableWidth * 0.12);
+        double safeMarginY = Math.Min(clampedMargin, printableHeight * 0.12);
         double usableW = Math.Max(1.0, printableWidth - safeMarginX * 2.0);
         double usableH = Math.Max(1.0, printableHeight - safeMarginY * 2.0);
 
@@ -46,7 +47,8 @@ public static class PrintLayout
         }
 
         // Tall scrolling capture or multi-step client guide: paginate vertically at full readable width!
-        int sliceSourceH = Math.Max(1, (int)Math.Floor(usableH / fitWidthScale));
+        double rawSlice = usableH / fitWidthScale;
+        int sliceSourceH = rawSlice >= imageHeight ? imageHeight : Math.Max(1, (int)Math.Floor(rawSlice));
         var pages = new List<PrintPageSlice>();
         int y = 0;
         int pageIndex = 0;

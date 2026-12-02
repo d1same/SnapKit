@@ -12,6 +12,7 @@ internal sealed class SettingsWindow : Window
     private readonly TextBlock _quickFolder;
     private readonly TextBlock _updateStatus;
     private CaptureAction? _listening;
+    private Button? _listeningButton;
     private KeyChordListener? _hook;
 
     public SettingsWindow(AppState state)
@@ -407,21 +408,25 @@ internal sealed class SettingsWindow : Window
     {
         StopListening();
         _listening = action;
+        _listeningButton = button;
         button.Content = "Press keys…";
         button.Background = Palette.ActiveSurface;
         button.Foreground = Palette.Ink;
         _state.Hotkeys.Unregister();
         _hook = new KeyChordListener();
-        _hook.Captured += gesture => Dispatcher.Invoke(() => ApplyGesture(action, gesture, button));
-        _hook.Start();
+        _hook.Captured += gesture => Dispatcher.BeginInvoke(() => ApplyGesture(action, gesture, button));
+        if (!_hook.Start())
+        {
+            StopListening();
+            _state.Hotkeys.RegisterAll();
+            _note.Foreground = Palette.Danger;
+            _note.Text = "Couldn't capture keyboard input. Try again.";
+        }
     }
 
     private void ApplyGesture(CaptureAction action, HotkeyGesture gesture, Button button)
     {
         StopListening();
-        button.Content = "Change";
-        button.Background = Palette.Elevated;
-        button.Foreground = Palette.Text;
         var conflict = _state.Settings.Gestures()
             .FirstOrDefault(pair => pair.Action != action && !gesture.IsEmpty && pair.Gesture.EqualsGesture(gesture));
         if (conflict.Gesture != null)
@@ -449,6 +454,13 @@ internal sealed class SettingsWindow : Window
         _hook?.Dispose();
         _hook = null;
         _listening = null;
+        if (_listeningButton != null)
+        {
+            _listeningButton.Content = "Change";
+            _listeningButton.Background = Palette.Elevated;
+            _listeningButton.Foreground = Palette.Text;
+            _listeningButton = null;
+        }
     }
 
     private static Border Hairline() => new()

@@ -23,6 +23,7 @@ internal sealed class Mp4SinkWriter : IDisposable
     private bool _finalized;
     private bool _mfActive;
     private long _lastVideoTs = -1;
+    private long _lastAudioTs = -1;
 
     public Mp4SinkWriter(string outputPath, int width, int height, int fps, bool enableAudio)
     {
@@ -55,6 +56,12 @@ internal sealed class Mp4SinkWriter : IDisposable
         catch
         {
             Dispose();
+            try
+            {
+                if (File.Exists(outputPath))
+                    File.Delete(outputPath);
+            }
+            catch { /* ignore */ }
             throw;
         }
     }
@@ -106,6 +113,12 @@ internal sealed class Mp4SinkWriter : IDisposable
 
     public void WriteVideoFrame(PixelBuffer frame, long timestamp100Ns, long duration100Ns)
     {
+        if (!_started || _finalized || _writer == null)
+            return;
+
+        // Convert BGRA -> NV12 BEFORE locking _gate so AudioLoop is never stalled during CPU color conversion.
+        Nv12Convert.FromBgraInto(frame, _width, _height, _nv12Scratch);
+
         lock (_gate)
         {
             if (!_started || _finalized || _writer == null)
@@ -114,8 +127,6 @@ internal sealed class Mp4SinkWriter : IDisposable
             if (timestamp100Ns <= _lastVideoTs)
                 timestamp100Ns = _lastVideoTs + 10_000; // +1ms strictly monotonic
             _lastVideoTs = timestamp100Ns;
-
-            Nv12Convert.FromBgraInto(frame, _width, _height, _nv12Scratch);
 
             int totalBytes = _nv12Scratch.Length;
             IMFMediaBuffer? buffer = null;
@@ -151,13 +162,17 @@ internal sealed class Mp4SinkWriter : IDisposable
 
     public void WriteAudioPcm(byte[] pcmBytes, long timestamp100Ns, long duration100Ns)
     {
-        if (!_hasAudio || pcmBytes.Length == 0)
+        if (pcmBytes.Length == 0)
             return;
 
         lock (_gate)
         {
-            if (!_started || _finalized || _writer == null)
+            if (!_hasAudio || !_started || _finalized || _writer == null)
                 return;
+
+            if (timestamp100Ns <= _lastAudioTs)
+                timestamp100Ns = _lastAudioTs + 10_000;
+            _lastAudioTs = timestamp100Ns;
 
             IMFMediaBuffer? buffer = null;
             IMFSample? sample = null;

@@ -7,9 +7,8 @@ internal sealed class CaptureCoordinator
     private readonly AppState _state;
     private readonly List<Window> _hidden = new();
     private RecordHudWindow? _activeRecordHud;
+    private bool _launchingRecordHud;
     private bool _busy;
-
-    public IScreenRecorder? Recorder { get; set; }
 
     public CaptureCoordinator(AppState state) => _state = state;
 
@@ -51,6 +50,8 @@ internal sealed class CaptureCoordinator
             _activeRecordHud.StopFromHotkey();
             return;
         }
+        if (_launchingRecordHud)
+            return;
         _ = RunOverlay(OverlayMode.Area, format == RecordingFormat.Gif ? OverlayPurpose.RecordGif : OverlayPurpose.RecordVideo);
     }
 
@@ -73,8 +74,10 @@ internal sealed class CaptureCoordinator
             if (shots.Count == 0)
                 throw new InvalidOperationException("No monitors were found.");
 
-            if (purpose is not (OverlayPurpose.Scroll or OverlayPurpose.RecordVideo or OverlayPurpose.RecordGif))
-                Feedback(shots.Select(shot => shot.Monitor));
+            // Do not flash white before showing interactive overlays (causes startup flash);
+            // play shutter sound only if enabled.
+            if (purpose is not (OverlayPurpose.Scroll or OverlayPurpose.RecordVideo or OverlayPurpose.RecordGif) && _state.Settings.ShutterSound)
+                Shutter.Play();
             var session = new OverlaySession(shots, mode, purpose)
             {
                 CloseOnClickAway = () => _state.Settings.CloseOnClickAway
@@ -113,21 +116,31 @@ internal sealed class CaptureCoordinator
             return;
         if (purpose is OverlayPurpose.RecordVideo or OverlayPurpose.RecordGif)
         {
+            if (_activeRecordHud != null || _launchingRecordHud)
+                return;
+            _launchingRecordHud = true;
             var format = purpose == OverlayPurpose.RecordGif ? RecordingFormat.Gif : RecordingFormat.Mp4;
             var picked = pick;
             System.Windows.Application.Current.Dispatcher.BeginInvoke(new Action(() =>
             {
-                var hud = new RecordHudWindow(
-                    _state,
-                    picked.Monitor!,
-                    picked.ScreenX,
-                    picked.ScreenY,
-                    picked.Image!.Width,
-                    picked.Image.Height,
-                    format,
-                    () => _activeRecordHud = null);
-                _activeRecordHud = hud;
-                hud.ShowWithFrame();
+                try
+                {
+                    var hud = new RecordHudWindow(
+                        _state,
+                        picked.Monitor!,
+                        picked.ScreenX,
+                        picked.ScreenY,
+                        picked.Image!.Width,
+                        picked.Image.Height,
+                        format,
+                        () => _activeRecordHud = null);
+                    _activeRecordHud = hud;
+                    hud.ShowWithFrame();
+                }
+                finally
+                {
+                    _launchingRecordHud = false;
+                }
             }));
             return;
         }
@@ -167,6 +180,8 @@ internal sealed class CaptureCoordinator
             editor = InPlaceEditorWindow.Show(source, view, originX, originY, pick.Monitor, _state, rect => session.Reframe(pick.Monitor, rect));
             editor.Closed += (_, _) => session.CloseAll();
             editor.Activate();
+            // Hand active monitor completely over to single-HWND InPlaceEditorWindow (zero 2-window DWM flicker).
+            session.HideForEditor(pick.Monitor);
         }
         catch (Exception ex)
         {
@@ -214,6 +229,7 @@ internal sealed class CaptureCoordinator
         }
         finally
         {
+            RestoreScreen();
             _busy = false;
         }
     }
@@ -286,6 +302,7 @@ internal sealed class CaptureCoordinator
         }
         finally
         {
+            RestoreScreen();
             _busy = false;
         }
     }
@@ -319,6 +336,7 @@ internal sealed class CaptureCoordinator
         }
         finally
         {
+            RestoreScreen();
             _busy = false;
         }
     }
@@ -329,22 +347,29 @@ internal sealed class CaptureCoordinator
             return;
         _busy = true;
         CountdownWindow? countdown = null;
+        using var cancel = new CancellationTokenSource();
         try
         {
-            await PrepareScreenAsync();
-            RestoreScreen();
             countdown = new CountdownWindow(MonitorQuery.UnderCursor(), seconds);
+            countdown.Closed += (_, _) => { try { cancel.Cancel(); } catch { } };
             countdown.Show();
             for (int value = seconds; value >= 1; value--)
             {
+                if (cancel.IsCancellationRequested || !countdown.IsVisible)
+                    return;
                 countdown.SetNumber(value);
-                await Task.Delay(1000);
+                await Task.Delay(1000, cancel.Token);
             }
-            countdown.Close();
+            if (countdown.IsVisible)
+                countdown.Close();
             countdown = null;
             await Task.Delay(70);
             _busy = false;
             await RunOverlay(OverlayMode.Area, OverlayPurpose.Edit);
+        }
+        catch (OperationCanceledException)
+        {
+            _busy = false;
         }
         catch (Exception ex)
         {
@@ -355,6 +380,8 @@ internal sealed class CaptureCoordinator
         {
             if (countdown != null && countdown.IsVisible)
                 countdown.Close();
+            if (_busy)
+                _busy = false;
         }
     }
 
@@ -375,8 +402,12 @@ internal sealed class CaptureCoordinator
                     window.Close();
                     hid = true;
                     break;
+                case RecordHudWindow:
+                case LiveDrawOverlayWindow:
+                    // Never hide an active screen-recording HUD/overlay mid-recording.
+                    break;
                 default:
-                    if (window.IsVisible)
+                    if (window.IsVisible && !ReferenceEquals(window, _activeRecordHud))
                     {
                         window.Hide();
                         _hidden.Add(window);

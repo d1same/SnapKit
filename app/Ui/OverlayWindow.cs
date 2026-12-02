@@ -45,12 +45,16 @@ internal sealed class OverlaySession
         Shots = shots;
         Mode = mode;
         Purpose = purpose;
+        // Snapshot Z-ordered top-level windows & content panes once while the screen is frozen.
+        Snapshot = SnapFinder.CaptureSnapshot();
     }
 
     public IReadOnlyList<MonitorShot> Shots { get; }
+    public WindowSnapshot Snapshot { get; }
     public OverlayMode Mode { get; private set; }
     public OverlayPurpose Purpose { get; }
     public bool Frozen { get; private set; }
+    public bool IsDone => _done;
     public event Action<CapturePick?>? Finished;
     public event Action? Dismissed;
     public event Action? FocusEditor;
@@ -79,6 +83,7 @@ internal sealed class OverlaySession
                 window.Topmost = false;
                 window.ForceClose();
             }
+            _windows.Clear();
         }
         else
         {
@@ -87,6 +92,20 @@ internal sealed class OverlaySession
                 window.Freeze(pick);
         }
         Finished?.Invoke(pick);
+    }
+
+    /// <summary>
+    /// Hides the frozen overlay on the monitor now owned by the single-HWND InPlaceEditorWindow
+    /// so there is never two-window DWM composition desync while dragging/resizing.
+    /// Other monitors remain dimmed until the session closes.
+    /// </summary>
+    public void HideForEditor(MonitorInfo activeMonitor)
+    {
+        foreach (var window in _windows)
+        {
+            if (window.Shot.Monitor.Handle == activeMonitor.Handle)
+                window.Visibility = Visibility.Hidden;
+        }
     }
 
     public void Dismiss()
@@ -104,14 +123,22 @@ internal sealed class OverlaySession
     public void Reframe(MonitorInfo monitor, IntRect local)
     {
         foreach (var window in _windows)
-            window.Reframe(monitor, local);
+        {
+            if (window.IsVisible)
+                window.Reframe(monitor, local);
+        }
     }
 
     public void CloseAll()
     {
-        _done = true;
+        if (!_done)
+            Complete(null);
         foreach (var window in _windows.ToList())
             window.ForceClose();
+        _windows.Clear();
+        Finished = null;
+        Dismissed = null;
+        FocusEditor = null;
     }
 
     public void FocusUnderCursor()
@@ -126,9 +153,15 @@ internal sealed class OverlaySession
 
 internal sealed class OverlayWindow : Window
 {
+    private static readonly SolidColorBrush DimBrush = Palette.Freeze(0, 0, 0, 0x78);
+
     private readonly OverlaySession _session;
     private readonly Image _image = new() { Stretch = Stretch.Fill, IsHitTestVisible = false };
-    private readonly Path _dim = new() { Fill = Palette.Freeze(0, 0, 0, 0x78), IsHitTestVisible = false };
+    private readonly Canvas _layer = new() { Background = Brushes.Transparent, IsHitTestVisible = false };
+    private readonly Rectangle _dimTop = DimBar();
+    private readonly Rectangle _dimBottom = DimBar();
+    private readonly Rectangle _dimLeft = DimBar();
+    private readonly Rectangle _dimRight = DimBar();
     private readonly Rectangle _selectionInk = new()
     {
         Stroke = Brushes.Black,
@@ -138,8 +171,6 @@ internal sealed class OverlayWindow : Window
         Fill = Brushes.Transparent,
         IsHitTestVisible = false,
         Visibility = Visibility.Collapsed,
-        HorizontalAlignment = HorizontalAlignment.Left,
-        VerticalAlignment = VerticalAlignment.Top,
         SnapsToDevicePixels = true
     };
     private readonly Rectangle _selection = new()
@@ -150,8 +181,6 @@ internal sealed class OverlayWindow : Window
         Fill = Brushes.Transparent,
         IsHitTestVisible = false,
         Visibility = Visibility.Collapsed,
-        HorizontalAlignment = HorizontalAlignment.Left,
-        VerticalAlignment = VerticalAlignment.Top,
         SnapsToDevicePixels = true
     };
     private readonly Border _sizePill;
@@ -161,6 +190,7 @@ internal sealed class OverlayWindow : Window
     private readonly TextBlock _loupeHex;
     private readonly TextBlock _hintText;
     private readonly Border _hint;
+    private HwndSource? _hwndSource;
     private bool _dragging;
     private int _startX;
     private int _startY;
@@ -185,11 +215,13 @@ internal sealed class OverlayWindow : Window
     private bool _follow = true;
     private string? _lockedKind;
     private readonly List<Border> _choiceChips = new();
-    private DispatcherTimer? _aimTimer;
+    private readonly DispatcherTimer _aimTimer;
+    private readonly DispatcherTimer _dwellTimer;
     private double _showX, _showY, _showW, _showH;
     private double _goalX, _goalY, _goalW, _goalH;
     private SnapTarget? _wait;
-    private long _waitAt;
+    private int _waitIndex;
+    private IntPtr _lastWindowModeHwnd;
 
     public OverlayWindow(OverlaySession session, MonitorShot shot)
     {
@@ -201,7 +233,6 @@ internal sealed class OverlayWindow : Window
         Topmost = true;
         Background = Brushes.Black;
         Cursor = Cursors.Cross;
-        Opacity = 0;
         ShowActivated = false;
 
         _sizeText = new TextBlock { Foreground = Brushes.White, FontFamily = Palette.Font, FontSize = 12 };
@@ -210,8 +241,6 @@ internal sealed class OverlayWindow : Window
             Background = Palette.Freeze(16, 16, 16, 0xE6),
             CornerRadius = new CornerRadius(6),
             Padding = new Thickness(8, 4, 8, 4),
-            HorizontalAlignment = HorizontalAlignment.Left,
-            VerticalAlignment = VerticalAlignment.Top,
             IsHitTestVisible = false,
             Visibility = Visibility.Collapsed,
             Child = _sizeText
@@ -223,8 +252,9 @@ internal sealed class OverlayWindow : Window
             FontSize = 11,
             HorizontalAlignment = HorizontalAlignment.Center
         };
-        var loupeFace = new Rectangle { Width = 140, Height = 140 };
-        loupeFace.Fill = _loupeBrush;
+        var loupeFace = new Rectangle { Width = 140, Height = 140, Fill = _loupeBrush };
+        RenderOptions.SetBitmapScalingMode(loupeFace, BitmapScalingMode.NearestNeighbor);
+        RenderOptions.SetBitmapScalingMode(_loupeBrush, BitmapScalingMode.NearestNeighbor);
         var cross = new Canvas { Width = 140, Height = 140, IsHitTestVisible = false };
         cross.Children.Add(loupeFace);
         cross.Children.Add(new Line { X1 = 70, X2 = 70, Y1 = 0, Y2 = 140, Stroke = Palette.Freeze(255, 59, 48, 0xCC), StrokeThickness = 1 });
@@ -233,8 +263,6 @@ internal sealed class OverlayWindow : Window
         {
             Width = 148,
             Height = 172,
-            HorizontalAlignment = HorizontalAlignment.Left,
-            VerticalAlignment = VerticalAlignment.Top,
             IsHitTestVisible = false,
             Visibility = Visibility.Collapsed
         };
@@ -291,7 +319,7 @@ internal sealed class OverlayWindow : Window
                 {
                     new TextBlock
                     {
-                        Text = "Click a choice    ·    F is the whole screen    ·    drag draws a box",
+                        Text = "Click a choice    ·    F is the whole screen    ·    drag draws a box (hold Space to move)",
                         Foreground = Palette.Muted,
                         FontFamily = Palette.Font,
                         FontSize = 11,
@@ -302,15 +330,44 @@ internal sealed class OverlayWindow : Window
                 }
             }
         };
-        _aimTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
+        _choiceHost.MouseLeave += (_, _) =>
+        {
+            if (_frozen || _dragging)
+                return;
+            var (x, y) = CursorLocal();
+            OfferSnaps(x, y);
+        };
+
+        _aimTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(16) };
         _aimTimer.Tick += (_, _) => StepAim();
+
+        _dwellTimer = new DispatcherTimer(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(90) };
+        _dwellTimer.Tick += (_, _) =>
+        {
+            _dwellTimer.Stop();
+            if (_frozen || _dragging || _wait == null)
+                return;
+            int idx = _waitIndex;
+            _wait = null;
+            if (idx >= 0 && idx < _snaps.Count)
+                ShowIndex(idx, animate: true);
+        };
+
+        _layer.Children.Add(_dimTop);
+        _layer.Children.Add(_dimBottom);
+        _layer.Children.Add(_dimLeft);
+        _layer.Children.Add(_dimRight);
+        _layer.Children.Add(_selectionInk);
+        _layer.Children.Add(_selection);
+        _layer.Children.Add(_sizePill);
+        _layer.Children.Add(_loupe);
 
         Content = new Grid
         {
-            Children = { _image, _dim, _selectionInk, _selection, _sizePill, _loupe, _hint, _choiceHost }
+            Children = { _image, _layer, _hint, _choiceHost }
         };
 
-        var bitmap = BitmapConvert.ToBitmapSource(shot.Pixels);
+        var bitmap = BitmapConvert.ToBitmapSource(shot.Pixels, clonePixels: false);
         _image.Source = bitmap;
         _loupeBrush.ImageSource = bitmap;
         _loupeBrush.ViewboxUnits = BrushMappingMode.Absolute;
@@ -327,55 +384,84 @@ internal sealed class OverlayWindow : Window
         SourceInitialized += (_, _) =>
         {
             WindowChrome.Place(this, shot.Monitor.X, shot.Monitor.Y, shot.Monitor.Width, shot.Monitor.Height, shot.Monitor.Scale, topmost: true, activate: false);
-            var source = HwndSource.FromHwnd(new WindowInteropHelper(this).Handle);
-            source?.AddHook(HitTestHook);
-            Opacity = 1;
+            _hwndSource = HwndSource.FromHwnd(new WindowInteropHelper(this).Handle);
+            _hwndSource?.AddHook(HitTestHook);
             RefreshChrome();
         };
         MouseLeave += (_, _) =>
         {
             if (_frozen || _dragging)
                 return;
-            _aimTimer?.Stop();
+            _aimTimer.Stop();
+            _dwellTimer.Stop();
+            _wait = null;
+            _lastWindowModeHwnd = IntPtr.Zero;
             HideSelection();
+            _sizePill.Visibility = Visibility.Collapsed;
             RedrawHole(0, 0, 0, 0);
             _choiceHost.Visibility = Visibility.Collapsed;
         };
         Closing += (_, _) =>
         {
-            _aimTimer?.Stop();
+            _aimTimer.Stop();
+            _dwellTimer.Stop();
             if (_closing)
                 return;
             _closing = true;
             _session.Complete(null);
         };
+        Closed += (_, _) =>
+        {
+            _aimTimer.Stop();
+            _dwellTimer.Stop();
+            if (_hwndSource != null)
+            {
+                _hwndSource.RemoveHook(HitTestHook);
+                _hwndSource = null;
+            }
+            _image.Source = null;
+            _loupeBrush.ImageSource = null;
+        };
     }
 
     public MonitorShot Shot { get; }
+
+    private static Rectangle DimBar() => new()
+    {
+        Fill = DimBrush,
+        IsHitTestVisible = false,
+        SnapsToDevicePixels = true
+    };
 
     public void Freeze(CapturePick? pick)
     {
         _frozen = true;
         _dragging = false;
-        _aimTimer?.Stop();
+        _spaceMoving = false;
+        _aimTimer.Stop();
+        _dwellTimer.Stop();
         if (IsMouseCaptured)
             ReleaseMouseCapture();
         Cursor = Cursors.Arrow;
         _loupe.Visibility = Visibility.Collapsed;
         _hint.Visibility = Visibility.Collapsed;
         _choiceHost.Visibility = Visibility.Collapsed;
-        long ex = NativeMethods.GetWindowLongPtr(new WindowInteropHelper(this).Handle, NativeMethods.GwlExStyle).ToInt64();
-        ex |= NativeMethods.WsExNoActivate;
-        NativeMethods.SetWindowLongPtr(new WindowInteropHelper(this).Handle, NativeMethods.GwlExStyle, new IntPtr(ex));
+        HideSelection();
+        _sizePill.Visibility = Visibility.Collapsed;
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd != IntPtr.Zero)
+        {
+            long ex = NativeMethods.GetWindowLongPtr(hwnd, NativeMethods.GwlExStyle).ToInt64();
+            ex |= NativeMethods.WsExNoActivate;
+            NativeMethods.SetWindowLongPtr(hwnd, NativeMethods.GwlExStyle, new IntPtr(ex));
+        }
         if (pick?.Image != null)
         {
             int x = pick.ScreenX - Shot.Monitor.X;
             int y = pick.ScreenY - Shot.Monitor.Y;
             if (x < Shot.Pixels.Width && y < Shot.Pixels.Height && x + pick.Image.Width > 0 && y + pick.Image.Height > 0)
             {
-                ShowRect(Math.Max(0, x), Math.Max(0, y), pick.Image.Width, pick.Image.Height, null);
-                HideSelection();
-                _sizePill.Visibility = Visibility.Collapsed;
+                UpdateHoleOnly(Math.Max(0, x), Math.Max(0, y), pick.Image.Width, pick.Image.Height);
                 return;
             }
         }
@@ -389,16 +475,13 @@ internal sealed class OverlayWindow : Window
         if (Shot.Monitor.Handle != monitor.Handle)
         {
             RedrawHole(0, 0, 0, 0);
-            HideSelection();
             return;
         }
         int x = Math.Clamp(local.X, 0, Math.Max(0, Shot.Pixels.Width - 1));
         int y = Math.Clamp(local.Y, 0, Math.Max(0, Shot.Pixels.Height - 1));
         int w = Math.Clamp(local.Width, 1, Shot.Pixels.Width - x);
         int h = Math.Clamp(local.Height, 1, Shot.Pixels.Height - y);
-        ShowRect(x, y, w, h, null);
-        HideSelection();
-        _sizePill.Visibility = Visibility.Collapsed;
+        UpdateHoleOnly(x, y, w, h);
     }
 
     private IntPtr HitTestHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -422,6 +505,11 @@ internal sealed class OverlayWindow : Window
         if (_closing)
             return;
         _closing = true;
+        _aimTimer.Stop();
+        _dwellTimer.Stop();
+        // Ensure a forced close (e.g., Failsafe.ReleaseCovers) never leaves CaptureCoordinator._busy stuck.
+        if (!_session.IsDone)
+            _session.Complete(null);
         Close();
     }
 
@@ -441,6 +529,7 @@ internal sealed class OverlayWindow : Window
             _ => prefix + "Drag an area or click a window/region    ·    Space changes mode    ·    Esc cancels"
         };
         Cursor = _session.Mode == OverlayMode.Area ? Cursors.Cross : Cursors.Hand;
+        _lastWindowModeHwnd = IntPtr.Zero;
         if (_session.Mode != OverlayMode.Area)
             _choiceHost.Visibility = Visibility.Collapsed;
         if (_session.Mode == OverlayMode.FullScreen)
@@ -468,7 +557,7 @@ internal sealed class OverlayWindow : Window
         {
             if (_dragMoved && !_spaceMoving)
             {
-                var (x, y) = CursorLocal();
+                var (x, y) = CursorLocal(inclusiveEdge: true);
                 _spaceMoving = true;
                 _spacePrevX = x;
                 _spacePrevY = y;
@@ -520,9 +609,9 @@ internal sealed class OverlayWindow : Window
             if (_dragging && _dragMoved)
             {
                 Cursor = Cursors.Cross;
-                var (x, y) = CursorLocal();
+                var (x, y) = CursorLocal(inclusiveEdge: true);
                 ShowRect(_dragX, _dragY, _dragW, _dragH, "Hold Space to move");
-                UpdateLoupe(x, y);
+                UpdateLoupe(Math.Min(x, Shot.Pixels.Width - 1), Math.Min(y, Shot.Pixels.Height - 1));
             }
             e.Handled = true;
         }
@@ -547,9 +636,11 @@ internal sealed class OverlayWindow : Window
             return;
         if (_session.Mode == OverlayMode.Area)
         {
-            var (x, y) = CursorLocal();
+            var (x, y) = CursorLocal(inclusiveEdge: true);
             _dragging = true;
             _dragMoved = false;
+            _spaceMoving = false;
+            _dwellTimer.Stop();
             _startX = x;
             _startY = y;
             CaptureMouse();
@@ -559,7 +650,7 @@ internal sealed class OverlayWindow : Window
         if (_session.Mode is OverlayMode.Window or OverlayMode.ScrollPick)
         {
             NativeMethods.GetCursorPos(out var cursor);
-            var window = WindowFinder.At(cursor.X, cursor.Y);
+            var window = _session.Snapshot.TopWindowAt(cursor.X, cursor.Y);
             if (window == null)
                 return;
             if (_session.Mode == OverlayMode.ScrollPick)
@@ -585,7 +676,7 @@ internal sealed class OverlayWindow : Window
             return;
         if (_session.Mode == OverlayMode.Area && _dragging)
         {
-            var (x, y) = CursorLocal();
+            var (x, y) = CursorLocal(inclusiveEdge: true);
             if (_dragMoved && Keyboard.IsKeyDown(Key.Space))
             {
                 if (!_spaceMoving)
@@ -617,14 +708,15 @@ internal sealed class OverlayWindow : Window
                 _dragMoved = true;
             if (_dragMoved)
             {
-                _aimTimer?.Stop();
+                _aimTimer.Stop();
+                _dwellTimer.Stop();
                 _choiceHost.Visibility = Visibility.Collapsed;
                 _dragX = Math.Min(_startX, x);
                 _dragY = Math.Min(_startY, y);
-                _dragW = Math.Max(1, w);
-                _dragH = Math.Max(1, h);
+                _dragW = Math.Clamp(w, 1, Shot.Pixels.Width - _dragX);
+                _dragH = Math.Clamp(h, 1, Shot.Pixels.Height - _dragY);
                 ShowRect(_dragX, _dragY, _dragW, _dragH, "Hold Space to move");
-                UpdateLoupe(x, y);
+                UpdateLoupe(Math.Min(x, Shot.Pixels.Width - 1), Math.Min(y, Shot.Pixels.Height - 1));
             }
             return;
         }
@@ -639,7 +731,11 @@ internal sealed class OverlayWindow : Window
         if (_session.Mode is OverlayMode.Window or OverlayMode.ScrollPick)
         {
             NativeMethods.GetCursorPos(out var cursor);
-            var window = WindowFinder.At(cursor.X, cursor.Y);
+            var window = _session.Snapshot.TopWindowAt(cursor.X, cursor.Y);
+            IntPtr hitHwnd = window?.Handle ?? IntPtr.Zero;
+            if (hitHwnd == _lastWindowModeHwnd)
+                return;
+            _lastWindowModeHwnd = hitHwnd;
             if (window == null)
             {
                 HideSelection();
@@ -688,11 +784,11 @@ internal sealed class OverlayWindow : Window
         RefreshChrome();
     }
 
-    private (int X, int Y) CursorLocal()
+    private (int X, int Y) CursorLocal(bool inclusiveEdge = false)
     {
         NativeMethods.GetCursorPos(out var point);
-        int maxX = Math.Max(0, Shot.Pixels.Width - 1);
-        int maxY = Math.Max(0, Shot.Pixels.Height - 1);
+        int maxX = inclusiveEdge ? Shot.Pixels.Width : Math.Max(0, Shot.Pixels.Width - 1);
+        int maxY = inclusiveEdge ? Shot.Pixels.Height : Math.Max(0, Shot.Pixels.Height - 1);
         return (
             Math.Clamp(point.X - Shot.Monitor.X, 0, maxX),
             Math.Clamp(point.Y - Shot.Monitor.Y, 0, maxY));
@@ -743,7 +839,8 @@ internal sealed class OverlayWindow : Window
     {
         int sx = Shot.Monitor.X + Math.Clamp(pixelX, 0, Math.Max(0, Shot.Pixels.Width - 1));
         int sy = Shot.Monitor.Y + Math.Clamp(pixelY, 0, Math.Max(0, Shot.Pixels.Height - 1));
-        var found = SnapFinder.At(sx, sy, Shot.Monitor).ToList();
+        // Zero Win32/DWM calls — pure in-memory lookup against the frozen WindowSnapshot!
+        var found = _session.Snapshot.SnapTargetsAt(sx, sy, Shot.Monitor).ToList();
         if (found.Count == 0)
             return;
         bool same = SameSnaps(found, _snaps);
@@ -767,20 +864,20 @@ internal sealed class OverlayWindow : Window
         if (NearGoal(target))
         {
             _wait = null;
+            _dwellTimer.Stop();
             _snapIndex = index;
             MarkChips();
             return;
         }
-        if (_wait == null || !SameTarget(_wait, target))
+        if (_wait != null && SameTarget(_wait, target))
         {
-            _wait = target;
-            _waitAt = Environment.TickCount64;
+            _waitIndex = index;
             return;
         }
-        if (Environment.TickCount64 - _waitAt < 90)
-            return;
-        _wait = null;
-        ShowIndex(index, animate: true);
+        _wait = target;
+        _waitIndex = index;
+        _dwellTimer.Stop();
+        _dwellTimer.Start();
     }
 
     private void CycleSnap(int delta)
@@ -797,6 +894,7 @@ internal sealed class OverlayWindow : Window
         _follow = _snapIndex == 0 && kind != "Entire screen";
         _lockedKind = _follow ? null : kind;
         _wait = null;
+        _dwellTimer.Stop();
         ShowIndex(_snapIndex, animate: true);
     }
 
@@ -845,10 +943,10 @@ internal sealed class OverlayWindow : Window
             _showW = w;
             _showH = h;
             PaintAim();
-            _aimTimer?.Stop();
+            _aimTimer.Stop();
             return;
         }
-        _aimTimer?.Start();
+        _aimTimer.Start();
     }
 
     private void StepAim()
@@ -865,7 +963,7 @@ internal sealed class OverlayWindow : Window
             _showY = _goalY;
             _showW = _goalW;
             _showH = _goalH;
-            _aimTimer?.Stop();
+            _aimTimer.Stop();
         }
         PaintAim();
     }
@@ -876,9 +974,7 @@ internal sealed class OverlayWindow : Window
         int y = (int)Math.Round(_showY);
         int w = Math.Max(1, (int)Math.Round(_showW));
         int h = Math.Max(1, (int)Math.Round(_showH));
-        ShowRect(x, y, w, h, null);
-        _sizePill.Visibility = Visibility.Collapsed;
-        _loupe.Visibility = Visibility.Collapsed;
+        ShowRect(x, y, w, h, label: null, showPill: false);
     }
 
     private bool NearGoal(SnapTarget target)
@@ -946,20 +1042,15 @@ internal sealed class OverlayWindow : Window
                 if (_frozen || _dragMoved)
                     return;
                 _wait = null;
+                _dwellTimer.Stop();
                 ShowIndex(index, animate: true);
-            };
-            chip.MouseLeave += (_, _) =>
-            {
-                if (_frozen || _dragging)
-                    return;
-                var (x, y) = CursorLocal();
-                OfferSnaps(x, y);
             };
             chip.MouseLeftButtonDown += (_, e) =>
             {
                 e.Handled = true;
                 _dragging = false;
-                _aimTimer?.Stop();
+                _aimTimer.Stop();
+                _dwellTimer.Stop();
                 if (IsMouseCaptured)
                     ReleaseMouseCapture();
                 if (index < _snaps.Count)
@@ -1025,20 +1116,22 @@ internal sealed class OverlayWindow : Window
             HideSelection();
             return;
         }
-        var margin = new Thickness(x, y, 0, 0);
         double width = Math.Max(0, w);
         double height = Math.Max(0, h);
-        _selectionInk.Visibility = Visibility.Visible;
-        _selectionInk.Margin = margin;
+        Canvas.SetLeft(_selectionInk, x);
+        Canvas.SetTop(_selectionInk, y);
         _selectionInk.Width = width;
         _selectionInk.Height = height;
-        _selection.Visibility = Visibility.Visible;
-        _selection.Margin = margin;
+        _selectionInk.Visibility = Visibility.Visible;
+
+        Canvas.SetLeft(_selection, x);
+        Canvas.SetTop(_selection, y);
         _selection.Width = width;
         _selection.Height = height;
+        _selection.Visibility = Visibility.Visible;
     }
 
-    private void ShowRect(int x, int y, int w, int h, string? label)
+    private void UpdateHoleOnly(int x, int y, int w, int h)
     {
         _selX = x;
         _selY = y;
@@ -1048,17 +1141,43 @@ internal sealed class OverlayWindow : Window
             return;
         double sx = ActualWidth / Shot.Pixels.Width;
         double sy = ActualHeight / Shot.Pixels.Height;
-        PlaceSelection(x * sx, y * sy, w * sx, h * sy, w > 1 && h > 1);
-        _sizeText.Text = label == null ? $"{w} × {h}" : $"{Trim(label)}    ·    {w} × {h}";
-        _sizePill.Visibility = Visibility.Visible;
-        double pillX = x * sx + w * sx + 8;
-        double pillY = y * sy + h * sy + 8;
-        if (pillX > ActualWidth - 140)
-            pillX = Math.Max(8, x * sx);
-        if (pillY > ActualHeight - 36)
-            pillY = Math.Max(8, y * sy - 32);
-        _sizePill.Margin = new Thickness(pillX, pillY, 0, 0);
         RedrawHole(x * sx, y * sy, w * sx, h * sy);
+    }
+
+    private void ShowRect(int x, int y, int w, int h, string? label, bool showPill = true)
+    {
+        _selX = x;
+        _selY = y;
+        _selW = w;
+        _selH = h;
+        if (ActualWidth < 1 || Shot.Pixels.Width < 1)
+            return;
+        double sx = ActualWidth / Shot.Pixels.Width;
+        double sy = ActualHeight / Shot.Pixels.Height;
+        double dx = x * sx;
+        double dy = y * sy;
+        double dw = w * sx;
+        double dh = h * sy;
+        PlaceSelection(dx, dy, dw, dh, w > 1 && h > 1);
+        if (showPill)
+        {
+            _sizeText.Text = label == null ? $"{w} × {h}" : $"{Trim(label)}    ·    {w} × {h}";
+            _sizePill.Visibility = Visibility.Visible;
+            double pillW = _sizePill.ActualWidth > 10 ? _sizePill.ActualWidth : 180;
+            double pillX = dx + dw + 8;
+            double pillY = dy + dh + 8;
+            if (pillX + pillW > ActualWidth - 8)
+                pillX = Math.Max(8, Math.Min(dx, ActualWidth - pillW - 8));
+            if (pillY > ActualHeight - 36)
+                pillY = Math.Max(8, dy - 32);
+            Canvas.SetLeft(_sizePill, pillX);
+            Canvas.SetTop(_sizePill, pillY);
+        }
+        else
+        {
+            _sizePill.Visibility = Visibility.Collapsed;
+        }
+        RedrawHole(dx, dy, dw, dh);
     }
 
     private void UpdateLoupe(int x, int y)
@@ -1077,37 +1196,65 @@ internal sealed class OverlayWindow : Window
             left = x * sx - _loupe.Width - 16;
         if (top + _loupe.Height > ActualHeight)
             top = y * sy - _loupe.Height - 16;
-        _loupe.Margin = new Thickness(Math.Max(4, left), Math.Max(4, top), 0, 0);
+        Canvas.SetLeft(_loupe, Math.Max(4, left));
+        Canvas.SetTop(_loupe, Math.Max(4, top));
     }
 
     private void Redraw()
     {
         if (_selW > 1)
-            ShowRect(_selX, _selY, _selW, _selH, null);
+        {
+            if (_frozen)
+                UpdateHoleOnly(_selX, _selY, _selW, _selH);
+            else
+                ShowRect(_selX, _selY, _selW, _selH, null, showPill: _sizePill.Visibility == Visibility.Visible);
+        }
         else
+        {
             RedrawHole(0, 0, 0, 0);
+        }
     }
 
+    /// <summary>
+    /// Updates 4 pre-allocated dim bars around the cutout hole — zero CombinedGeometry CSG
+    /// allocations and zero root Grid layout passes per frame.
+    /// </summary>
     private void RedrawHole(double x, double y, double w, double h)
     {
-        var full = new RectangleGeometry(new Rect(0, 0, Math.Max(1, ActualWidth), Math.Max(1, ActualHeight)));
+        double totalW = Math.Max(1, ActualWidth);
+        double totalH = Math.Max(1, ActualHeight);
         if (w < 2 || h < 2)
         {
-            _dim.Data = full;
+            SetBar(_dimTop, 0, 0, totalW, totalH);
+            _dimBottom.Visibility = Visibility.Collapsed;
+            _dimLeft.Visibility = Visibility.Collapsed;
+            _dimRight.Visibility = Visibility.Collapsed;
             return;
         }
-        var hole = new RectangleGeometry(new Rect(x, y, w, h));
-        _dim.Data = new CombinedGeometry(GeometryCombineMode.Exclude, full, hole);
+
+        double left = Math.Clamp(x, 0, totalW);
+        double top = Math.Clamp(y, 0, totalH);
+        double right = Math.Clamp(x + w, left, totalW);
+        double bottom = Math.Clamp(y + h, top, totalH);
+
+        SetBar(_dimTop, 0, 0, totalW, top);
+        SetBar(_dimBottom, 0, bottom, totalW, totalH - bottom);
+        SetBar(_dimLeft, 0, top, left, bottom - top);
+        SetBar(_dimRight, right, top, totalW - right, bottom - top);
     }
 
-    private (int X, int Y) ToPixel(Point dip)
+    private static void SetBar(Rectangle bar, double x, double y, double w, double h)
     {
-        if (ActualWidth < 1 || ActualHeight < 1)
-            return (0, 0);
-        int x = (int)Math.Round(dip.X / ActualWidth * Shot.Pixels.Width);
-        int y = (int)Math.Round(dip.Y / ActualHeight * Shot.Pixels.Height);
-        // Width/Height (not Width-1) so a drag to the corner includes the last pixel.
-        return (Math.Clamp(x, 0, Shot.Pixels.Width), Math.Clamp(y, 0, Shot.Pixels.Height));
+        if (w < 0.5 || h < 0.5)
+        {
+            bar.Visibility = Visibility.Collapsed;
+            return;
+        }
+        Canvas.SetLeft(bar, x);
+        Canvas.SetTop(bar, y);
+        bar.Width = w;
+        bar.Height = h;
+        bar.Visibility = Visibility.Visible;
     }
 
     private static string Trim(string value) => value.Length <= 42 ? value : value[..39] + "…";

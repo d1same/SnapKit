@@ -1,9 +1,11 @@
+using System.Collections.Concurrent;
 using System.Windows.Media;
 
 namespace SnapKit;
 
 internal static class Palette
 {
+    private static readonly ConcurrentDictionary<uint, SolidColorBrush> BrushCache = new();
     public static readonly FontFamily Font = new("Segoe UI");
     public static readonly FontFamily Mono = new("Consolas");
 
@@ -59,8 +61,8 @@ internal static class Palette
 
     public static SolidColorBrush Brush(string hex, byte alpha = 255)
     {
-        var brush = new SolidColorBrush(Rgb(hex, alpha));
-        brush.Freeze();
-        return brush;
+        var c = Rgb(hex, alpha);
+        uint key = ((uint)c.A << 24) | ((uint)c.R << 16) | ((uint)c.G << 8) | c.B;
+        return BrushCache.GetOrAdd(key, _ => Freeze(c.R, c.G, c.B, c.A));
     }
 }

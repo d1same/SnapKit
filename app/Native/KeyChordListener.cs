@@ -12,16 +12,17 @@ internal sealed class KeyChordListener : IDisposable
 
     public KeyChordListener() => _proc = Hook;
 
-    public void Start()
+    public bool Start()
     {
         if (_hook != IntPtr.Zero)
-            return;
+            return true;
         _swallowedVk = 0;
         _hook = NativeMethods.SetWindowsHookEx(
             NativeMethods.WhKeyboardLl,
             _proc,
             NativeMethods.GetModuleHandle(null),
             0);
+        return _hook != IntPtr.Zero;
     }
 
     public void Dispose()
@@ -41,7 +42,8 @@ internal sealed class KeyChordListener : IDisposable
             int msg = wParam.ToInt32();
             if (msg is NativeMethods.WmKeyUp or NativeMethods.WmSysKeyUp)
             {
-                int vk = Marshal.ReadInt32(lParam);
+                var info = Marshal.PtrToStructure<NativeMethods.KbdLlHookStruct>(lParam);
+                int vk = (int)info.VkCode;
                 if (vk != 0 && vk == _swallowedVk)
                 {
                     _swallowedVk = 0;
@@ -50,7 +52,11 @@ internal sealed class KeyChordListener : IDisposable
             }
             else if (msg is NativeMethods.WmKeyDown or NativeMethods.WmSysKeyDown)
             {
-                int vk = Marshal.ReadInt32(lParam);
+                var info = Marshal.PtrToStructure<NativeMethods.KbdLlHookStruct>(lParam);
+                if ((info.Flags & NativeMethods.LlkhfInjected) != 0)
+                    return NativeMethods.CallNextHookEx(_hook, code, wParam, lParam);
+
+                int vk = (int)info.VkCode;
                 if (IsModifier(vk))
                     return NativeMethods.CallNextHookEx(_hook, code, wParam, lParam);
 
@@ -61,11 +67,20 @@ internal sealed class KeyChordListener : IDisposable
                         VirtualKey = vk,
                         Ctrl = Down(NativeMethods.VkControl),
                         Shift = Down(NativeMethods.VkShift),
-                        Alt = Down(NativeMethods.VkMenu),
+                        Alt = Down(NativeMethods.VkMenu) || (info.Flags & NativeMethods.LlkhfAltDown) != 0,
                         Win = Down(NativeMethods.VkLWin) || Down(NativeMethods.VkRWin)
                     };
                 _swallowedVk = vk;
-                Captured?.Invoke(gesture);
+                // Never run synchronous UI/disk/unhook work inside WH_KEYBOARD_LL.
+                var handler = Captured;
+                if (handler != null)
+                {
+                    var dispatcher = System.Windows.Application.Current?.Dispatcher;
+                    if (dispatcher != null)
+                        dispatcher.BeginInvoke(() => handler(gesture));
+                    else
+                        handler(gesture);
+                }
                 return (IntPtr)1;
             }
         }

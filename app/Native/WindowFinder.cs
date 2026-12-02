@@ -8,14 +8,25 @@ internal sealed class TopWindow
     public IntPtr Handle { get; init; }
     public NativeMethods.Rect Bounds { get; init; }
     public string Title { get; init; } = "";
+    public string ClassName { get; init; } = "";
 }
 
 internal static class WindowFinder
 {
+    internal static bool IsExcludedClass(string cls) => cls is
+        "Shell_TrayWnd" or
+        "Shell_SecondaryTrayWnd" or
+        "Progman" or
+        "WorkerW" or
+        "#32768" or
+        "#32769" or
+        "#32774";
+
     public static TopWindow? At(int x, int y)
     {
         TopWindow? found = null;
         uint self = (uint)Environment.ProcessId;
+        var classBuf = new StringBuilder(256);
         NativeMethods.EnumWindowsProc callback = (hwnd, _) =>
         {
             if (found != null)
@@ -26,13 +37,26 @@ internal static class WindowFinder
             if (pid == self)
                 return true;
 
-            int cloaked = 0;
-            NativeMethods.DwmGetWindowAttributeInt(hwnd, NativeMethods.DwmwaCloaked, out cloaked, sizeof(int));
-            if (cloaked != 0)
+            // Fast cheap bounding-box reject before cross-process DWM IPC
+            NativeMethods.GetWindowRect(hwnd, out var rough);
+            if (rough.Width < 16 || rough.Height < 16)
+                return true;
+            if (x < rough.Left - 24 || x >= rough.Right + 24 || y < rough.Top - 24 || y >= rough.Bottom + 24)
                 return true;
 
             var style = NativeMethods.GetWindowLongPtr(hwnd, NativeMethods.GwlExStyle).ToInt64();
             if ((style & NativeMethods.WsExToolWindow) != 0)
+                return true;
+
+            classBuf.Clear();
+            NativeMethods.GetClassName(hwnd, classBuf, classBuf.Capacity);
+            string cls = classBuf.ToString();
+            if (IsExcludedClass(cls))
+                return true;
+
+            int cloaked = 0;
+            NativeMethods.DwmGetWindowAttributeInt(hwnd, NativeMethods.DwmwaCloaked, out cloaked, sizeof(int));
+            if (cloaked != 0)
                 return true;
 
             var bounds = GetBounds(hwnd);
@@ -45,7 +69,8 @@ internal static class WindowFinder
             {
                 Handle = hwnd,
                 Bounds = bounds,
-                Title = ReadTitle(hwnd)
+                Title = ReadTitle(hwnd),
+                ClassName = cls
             };
             return false;
         };
@@ -71,7 +96,7 @@ internal static class WindowFinder
         return root == IntPtr.Zero ? hwnd : root;
     }
 
-    private static string ReadTitle(IntPtr hwnd)
+    internal static string ReadTitle(IntPtr hwnd)
     {
         var buffer = new StringBuilder(512);
         NativeMethods.GetWindowText(hwnd, buffer, buffer.Capacity);

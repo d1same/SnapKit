@@ -10,7 +10,7 @@ internal sealed class HotkeyHost : IDisposable
     private readonly AppState _state;
     private readonly Dictionary<int, CaptureAction> _registered = new();
     private readonly List<(CaptureAction Action, HotkeyGesture Gesture)> _hookBindings = new();
-    private readonly HashSet<int> _swallowedVks = new();
+    private readonly Dictionary<int, long> _swallowedVks = new();
     private readonly NativeMethods.LowLevelKeyboardProc _hookProc;
     private HwndSource? _source;
     private IntPtr _keyboardHook;
@@ -127,19 +127,40 @@ internal sealed class HotkeyHost : IDisposable
 
     public static bool DisableWindowsSnippingPrintScreen()
     {
+        if (PackagedRuntime.IsPackaged)
+        {
+            // Under MSIX, HKCU\Control Panel\Keyboard writes to the private virtual registry hive.
+            // Open Windows' real Keyboard accessibility settings so the user can toggle it directly.
+            try
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("ms-settings:easeofaccess-keyboard")
+                {
+                    UseShellExecute = true
+                });
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
         try
         {
             using var key = Registry.CurrentUser.OpenSubKey(@"Control Panel\Keyboard", writable: true)
                 ?? Registry.CurrentUser.CreateSubKey(@"Control Panel\Keyboard");
             key.SetValue("PrintScreenKeyForSnippingEnabled", 0, RegistryValueKind.DWord);
-            NativeMethods.SendMessageTimeout(
-                new IntPtr(0xFFFF), // HWND_BROADCAST
-                NativeMethods.WmSettingChange,
-                UIntPtr.Zero,
-                "Keyboard",
-                0x0002, // SMTO_ABORTIFHUNG
-                1000,
-                out _);
+            // Broadcast off the UI thread so hung third-party windows cannot stall WH_KEYBOARD_LL.
+            _ = Task.Run(() =>
+            {
+                NativeMethods.SendMessageTimeout(
+                    new IntPtr(0xFFFF), // HWND_BROADCAST
+                    NativeMethods.WmSettingChange,
+                    UIntPtr.Zero,
+                    "Keyboard",
+                    0x0002, // SMTO_ABORTIFHUNG
+                    500,
+                    out _);
+            });
             return true;
         }
         catch
@@ -195,8 +216,14 @@ internal sealed class HotkeyHost : IDisposable
                     }
                     else
                     {
-                        if (_swallowedVks.Contains(vk))
-                            return (IntPtr)1;
+                        long now = Environment.TickCount64;
+                        if (_swallowedVks.TryGetValue(vk, out long swallowedAt))
+                        {
+                            // Auto-expire stale swallowed VKs if WM_KEYUP was lost across UAC/Win+L/secure desktop.
+                            if (now - swallowedAt < 1500)
+                                return (IntPtr)1;
+                            _swallowedVks.Remove(vk);
+                        }
 
                         bool ctrl = IsKeyDown(NativeMethods.VkControl);
                         bool shift = IsKeyDown(NativeMethods.VkShift);
@@ -207,7 +234,7 @@ internal sealed class HotkeyHost : IDisposable
                         {
                             if (gesture.MatchesKey(vk, ctrl, alt, shift, win))
                             {
-                                _swallowedVks.Add(vk);
+                                _swallowedVks[vk] = now;
                                 DispatchTrigger(action);
                                 // Return non-zero immediately so Windows Snipping Tool never sees this key.
                                 return (IntPtr)1;

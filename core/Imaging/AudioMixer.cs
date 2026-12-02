@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Runtime.InteropServices;
 
 namespace SnapKit;
 
@@ -20,6 +21,24 @@ public static class AudioMixer
         var output = new byte[aligned];
         int sampleCount = aligned / 2;
 
+        if (BitConverter.IsLittleEndian)
+        {
+            var sa = MemoryMarshal.Cast<byte, short>(a.Slice(0, a.Length & ~1));
+            var sb = MemoryMarshal.Cast<byte, short>(b.Slice(0, b.Length & ~1));
+            var dst = MemoryMarshal.Cast<byte, short>(output.AsSpan());
+            int minLen = Math.Min(sampleCount, Math.Min(sa.Length, sb.Length));
+            int s = 0;
+            for (; s < minLen; s++)
+                dst[s] = (short)Math.Clamp(sa[s] + sb[s], short.MinValue, short.MaxValue);
+            for (; s < sampleCount; s++)
+            {
+                int va = s < sa.Length ? sa[s] : 0;
+                int vb = s < sb.Length ? sb[s] : 0;
+                dst[s] = (short)Math.Clamp(va + vb, short.MinValue, short.MaxValue);
+            }
+            return output;
+        }
+
         for (int s = 0; s < sampleCount; s++)
         {
             int byteOffset = s * 2;
@@ -34,7 +53,7 @@ public static class AudioMixer
 
     public static int BytesForMilliseconds(int milliseconds)
     {
-        int frames = (int)Math.Round(SampleRate * (Math.Max(1, milliseconds) / 1000.0));
-        return Math.Max(BlockAlign, frames * BlockAlign);
+        long frames = (long)Math.Round(SampleRate * (Math.Max(1, milliseconds) / 1000.0));
+        return checked((int)Math.Max(BlockAlign, frames * BlockAlign));
     }
 }

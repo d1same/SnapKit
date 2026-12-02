@@ -38,9 +38,10 @@ public static class MultiShotComposer
 
         if (layout == MultiShotLayout.SideBySide)
         {
-            // Normalize heights gently toward median height (capped between 240 and 1400) so panels align neatly.
+            // Normalize heights gently toward median height (capped between 120 and 1600) so panels align neatly.
             int targetH = ClampTarget(Median(sizes.Select(s => Math.Max(1, s.Height))), 120, 1600);
-            int x = pad;
+            var scaled = new (int W, int H)[sizes.Count];
+            int maxH = 1;
             for (int i = 0; i < sizes.Count; i++)
             {
                 int sw = Math.Max(1, sizes[i].Width);
@@ -50,15 +51,22 @@ public static class MultiShotComposer
                     scale = targetH / (double)sh;
                 int w = Math.Max(1, (int)Math.Round(sw * scale));
                 int h = Math.Max(1, (int)Math.Round(sh * scale));
-                int y = pad + lbl + Math.Max(0, (targetH - h) / 2);
-                slots.Add(new MultiShotSlot(i, new IntRect(x, y, w, h), pad));
-                x += w + (i < sizes.Count - 1 ? sp : 0);
+                scaled[i] = (w, h);
+                if (h > maxH) maxH = h;
             }
-            int maxBottom = slots.Max(s => s.ImageRect.Bottom);
+
+            int x = pad;
+            for (int i = 0; i < scaled.Length; i++)
+            {
+                var (w, h) = scaled[i];
+                int y = pad + lbl + Math.Max(0, (maxH - h) / 2);
+                slots.Add(new MultiShotSlot(i, new IntRect(x, y, w, h), pad));
+                x += w + (i < scaled.Length - 1 ? sp : 0);
+            }
             return new MultiShotPlan
             {
                 TotalWidth = Math.Max(1, x + pad),
-                TotalHeight = Math.Max(1, maxBottom + pad),
+                TotalHeight = Math.Max(1, pad + lbl + maxH + pad),
                 Slots = slots
             };
         }
@@ -96,6 +104,6 @@ public static class MultiShotComposer
         if (list.Count == 0)
             return 400;
         int m = list.Count / 2;
-        return list.Count % 2 == 1 ? list[m] : (list[m - 1] + list[m]) / 2;
+        return list.Count % 2 == 1 ? list[m] : list[m - 1] + (list[m] - list[m - 1]) / 2;
     }
 }

@@ -26,29 +26,29 @@ public readonly record struct SensitiveMatch(SensitiveKind Kind, double X, doubl
 /// </summary>
 public static partial class SensitiveTextDetector
 {
-    [GeneratedRegex(@"^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$", RegexOptions.Compiled)]
+    [GeneratedRegex(@"^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$", RegexOptions.Compiled, matchTimeoutMilliseconds: 200)]
     private static partial Regex EmailRegex();
 
-    [GeneratedRegex(@"^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?::\d{1,5}|/\d{1,2})?$", RegexOptions.Compiled)]
+    [GeneratedRegex(@"^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?::(\d{1,5})|/(\d{1,2}))?$", RegexOptions.Compiled, matchTimeoutMilliseconds: 200)]
     private static partial Regex Ipv4Regex();
 
-    [GeneratedRegex(@"^\d{3}-\d{2}-\d{4}$", RegexOptions.Compiled)]
+    [GeneratedRegex(@"^\d{3}-\d{2}-\d{4}$", RegexOptions.Compiled, matchTimeoutMilliseconds: 200)]
     private static partial Regex SsnRegex();
 
-    [GeneratedRegex(@"^(?:\+?\d{1,2}[\s.\-]?)?(?:\(\d{3}\)|\d{3})[\s.\-]?\d{3}[\s.\-]?\d{4}$", RegexOptions.Compiled)]
+    [GeneratedRegex(@"^(?:(?:\+\d{1,2}[\s.\-]?)?(?:\(\d{3}\)[\s.\-]?\d{3}[\s.\-]?\d{4}|\d{3}[\s.\-]\d{3}[\s.\-]\d{4})|\+\d{10,12})$", RegexOptions.Compiled, matchTimeoutMilliseconds: 200)]
     private static partial Regex PhoneRegex();
 
-    [GeneratedRegex(@"^(?:sk|pk|rk|whsec|ghp|gho|ghu|ghs|glpat|xoxb|xoxp|xoxa|AKIA|ASIA|AIza|SG\.|eyJ)[A-Za-z0-9_\-\.=]{8,}$", RegexOptions.Compiled)]
+    [GeneratedRegex(@"^(?:(?:sk|pk|rk|whsec|ghp|gho|ghu|ghs|glpat|xoxb|xoxp|xoxa)[-_][A-Za-z0-9_\-\.=]{8,}|(?:AKIA|ASIA|AIza|SG\.|eyJ)[A-Za-z0-9_\-\.=]{8,})$", RegexOptions.Compiled, matchTimeoutMilliseconds: 200)]
     private static partial Regex KnownTokenPrefixRegex();
 
-    [GeneratedRegex(@"(?:api[_\-]?key|token|secret|password|passwd|pwd|sig|signature|auth)=([^\s&]+)", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    [GeneratedRegex(@"(?:api[_\-]?key|token|secret|password|passwd|pwd|sig|signature|auth)=([^\s&]+)", RegexOptions.IgnoreCase | RegexOptions.Compiled, matchTimeoutMilliseconds: 200)]
     private static partial Regex QuerySecretRegex();
 
     private static readonly HashSet<string> SecretLabels = new(StringComparer.OrdinalIgnoreCase)
     {
-        "password", "password:", "passwd", "passwd:", "pwd", "pwd:", "pass", "pass:",
-        "secret", "secret:", "token", "token:", "apikey", "apikey:", "api_key", "api_key:",
-        "pin", "pin:", "ssn", "ssn:", "passcode", "passcode:", "key:", "privatekey:"
+        "password", "password:", "passwd", "passwd:", "pwd:", "pass:",
+        "secret:", "token:", "apikey", "apikey:", "api_key", "api_key:",
+        "pin:", "ssn", "ssn:", "passcode", "passcode:", "key:", "privatekey", "privatekey:"
     };
 
     public static IReadOnlyList<SensitiveMatch> Find(IReadOnlyList<OcrWordBox> input)
@@ -86,7 +86,9 @@ public static partial class SensitiveTextDetector
                     continue;
 
                 // 4-group credit card: e.g. "4532" "0192" "8374" "1122"
-                if (i + 3 < row.Count && IsAdjacentSequence(row, i, 4, medianH))
+                if (i + 3 < row.Count
+                    && !matched[i + 1] && !matched[i + 2] && !matched[i + 3]
+                    && IsAdjacentSequence(row, i, 4, medianH))
                 {
                     string joined4 = string.Concat(row[i].Text, row[i + 1].Text, row[i + 2].Text, row[i + 3].Text);
                     if (LooksLikeCreditCard(joined4))
@@ -103,6 +105,13 @@ public static partial class SensitiveTextDetector
                 {
                     if (i + len > row.Count || !IsAdjacentSequence(row, i, len, medianH))
                         continue;
+                    bool anyMatched = false;
+                    for (int k = i; k < i + len; k++)
+                    {
+                        if (matched[k]) { anyMatched = true; break; }
+                    }
+                    if (anyMatched)
+                        continue;
                     string candidate = string.Join(" ", Enumerable.Range(i, len).Select(k => TrimEdgePunctuation(row[k].Text)));
                     if (PhoneRegex().IsMatch(candidate))
                     {
@@ -118,11 +127,7 @@ public static partial class SensitiveTextDetector
             for (int i = 0; i < row.Count - 1; i++)
             {
                 string lbl = row[i].Text.Trim();
-                bool isSecretLabel = SecretLabels.Contains(lbl)
-                    || (i > 0 && (row[i].Text.Equals("key:", StringComparison.OrdinalIgnoreCase)
-                                  || row[i].Text.Equals("secret:", StringComparison.OrdinalIgnoreCase)
-                                  || row[i].Text.Equals("token:", StringComparison.OrdinalIgnoreCase)));
-                if (!isSecretLabel)
+                if (!SecretLabels.Contains(lbl))
                     continue;
 
                 var val = row[i + 1];
@@ -151,7 +156,7 @@ public static partial class SensitiveTextDetector
             kind = SensitiveKind.Email;
             return true;
         }
-        if (Ipv4Regex().IsMatch(clean))
+        if (IsValidIpv4(clean))
         {
             kind = SensitiveKind.IpAddress;
             return true;
@@ -180,6 +185,18 @@ public static partial class SensitiveTextDetector
         return false;
     }
 
+    private static bool IsValidIpv4(string clean)
+    {
+        var m = Ipv4Regex().Match(clean);
+        if (!m.Success)
+            return false;
+        if (m.Groups[1].Success && (!int.TryParse(m.Groups[1].Value, out int port) || port > 65535))
+            return false;
+        if (m.Groups[2].Success && (!int.TryParse(m.Groups[2].Value, out int cidr) || cidr > 32))
+            return false;
+        return true;
+    }
+
     private static bool LooksLikeHighEntropyToken(string s)
     {
         // Avoid false-positives on normal URLs, file paths, or long hyphenated English phrases.
@@ -191,9 +208,9 @@ public static partial class SensitiveTextDetector
         int upper = 0, lower = 0, digits = 0, other = 0;
         foreach (char ch in s)
         {
-            if (char.IsUpper(ch)) upper++;
-            else if (char.IsLower(ch)) lower++;
-            else if (char.IsDigit(ch)) digits++;
+            if (char.IsAsciiLetterUpper(ch)) upper++;
+            else if (char.IsAsciiLetterLower(ch)) lower++;
+            else if (char.IsAsciiDigit(ch)) digits++;
             else if (ch is '_' or '-' or '=' or '.') other++;
             else return false;
         }
@@ -209,7 +226,7 @@ public static partial class SensitiveTextDetector
         var digits = new List<int>(20);
         foreach (char ch in text)
         {
-            if (char.IsDigit(ch))
+            if (char.IsAsciiDigit(ch))
                 digits.Add(ch - '0');
             else if (ch is not ('-' or ' '))
                 return false;
@@ -236,7 +253,16 @@ public static partial class SensitiveTextDetector
 
     private static string TrimEdgePunctuation(string text)
     {
-        return text.Trim().Trim(',', ';', '<', '>', '[', ']', '"', '\'');
+        string s = text.Trim().Trim(',', ';', '<', '>', '[', ']', '"', '\'');
+        // Strip trailing sentence punctuation while preserving internal dots/colons (emails, IPs, ports)
+        s = s.TrimEnd('.', ':', '?', '!');
+        // Strip enclosing parentheses unless it's a 3-digit area code like "(555)"
+        if (s.Length >= 2 && s[0] == '(' && s[^1] == ')'
+            && !(s.Length == 5 && char.IsAsciiDigit(s[1]) && char.IsAsciiDigit(s[2]) && char.IsAsciiDigit(s[3])))
+        {
+            s = s[1..^1].TrimEnd('.', ':', '?', '!', ',', ';');
+        }
+        return s;
     }
 
     private static bool IsAdjacentSequence(List<OcrWordBox> row, int start, int count, double medianH)
@@ -282,35 +308,42 @@ public static partial class SensitiveTextDetector
         if (items.Count <= 1)
             return items;
 
-        var sorted = items.OrderBy(m => m.Y).ThenBy(m => m.X).ToList();
-        var merged = new List<SensitiveMatch>();
-        foreach (var m in sorted)
+        var merged = items.OrderBy(m => m.Y).ThenBy(m => m.X).ToList();
+        bool changed = true;
+        while (changed && merged.Count > 1)
         {
-            int hit = -1;
-            for (int i = 0; i < merged.Count; i++)
+            changed = false;
+            var next = new List<SensitiveMatch>(merged.Count);
+            foreach (var m in merged)
             {
-                var cur = merged[i];
-                bool yOverlap = Math.Min(cur.Bottom, m.Bottom) - Math.Max(cur.Y, m.Y) > 0;
-                bool xClose = m.X <= cur.Right + 4 && cur.X <= m.Right + 4;
-                if (yOverlap && xClose)
+                int hit = -1;
+                for (int i = 0; i < next.Count; i++)
                 {
-                    hit = i;
-                    break;
+                    var cur = next[i];
+                    bool yOverlap = Math.Min(cur.Bottom, m.Bottom) - Math.Max(cur.Y, m.Y) > 0;
+                    bool xClose = m.X <= cur.Right + 4 && cur.X <= m.Right + 4;
+                    if (yOverlap && xClose)
+                    {
+                        hit = i;
+                        break;
+                    }
+                }
+                if (hit < 0)
+                {
+                    next.Add(m);
+                }
+                else
+                {
+                    var cur = next[hit];
+                    double x0 = Math.Min(cur.X, m.X);
+                    double y0 = Math.Min(cur.Y, m.Y);
+                    double x1 = Math.Max(cur.Right, m.Right);
+                    double y1 = Math.Max(cur.Bottom, m.Bottom);
+                    next[hit] = new SensitiveMatch(cur.Kind, x0, y0, x1 - x0, y1 - y0);
+                    changed = true;
                 }
             }
-            if (hit < 0)
-            {
-                merged.Add(m);
-            }
-            else
-            {
-                var cur = merged[hit];
-                double x0 = Math.Min(cur.X, m.X);
-                double y0 = Math.Min(cur.Y, m.Y);
-                double x1 = Math.Max(cur.Right, m.Right);
-                double y1 = Math.Max(cur.Bottom, m.Bottom);
-                merged[hit] = new SensitiveMatch(cur.Kind, x0, y0, x1 - x0, y1 - y0);
-            }
+            merged = next;
         }
         return merged;
     }

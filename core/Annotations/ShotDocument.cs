@@ -2,8 +2,9 @@ namespace SnapKit;
 
 public sealed class ShotDocument
 {
+    private const int MaxUndoDepth = 64;
     private readonly List<Annotation> _annotations = new();
-    private readonly Stack<Snapshot> _undo = new();
+    private readonly LinkedList<Snapshot> _undo = new();
     private readonly Stack<Snapshot> _redo = new();
     private Snapshot? _pending;
 
@@ -63,7 +64,12 @@ public sealed class ShotDocument
         return list.Count;
     }
 
-    public void RemoveAnnotation(Guid id) => Commit(() => _annotations.RemoveAll(a => a.Id == id));
+    public void RemoveAnnotation(Guid id)
+    {
+        if (_annotations.FindIndex(a => a.Id == id) < 0)
+            return;
+        Commit(() => _annotations.RemoveAll(a => a.Id == id));
+    }
 
     public bool ClearAnnotations()
     {
@@ -198,7 +204,10 @@ public sealed class ShotDocument
         Changed?.Invoke();
     }
 
-    public void BeginEdit() => _pending = Capture();
+    public void BeginEdit()
+    {
+        _pending ??= Capture();
+    }
 
     public void EndEdit(bool changed)
     {
@@ -211,7 +220,7 @@ public sealed class ShotDocument
             Changed?.Invoke();
             return;
         }
-        _undo.Push(_pending);
+        PushUndo(_pending);
         _pending = null;
         _redo.Clear();
         Changed?.Invoke();
@@ -221,8 +230,11 @@ public sealed class ShotDocument
     {
         if (!CanUndo)
             return;
+        _pending = null;
         _redo.Push(Capture());
-        Restore(_undo.Pop());
+        var last = _undo.Last!.Value;
+        _undo.RemoveLast();
+        Restore(last);
         Changed?.Invoke();
     }
 
@@ -230,9 +242,49 @@ public sealed class ShotDocument
     {
         if (!CanRedo)
             return;
-        _undo.Push(Capture());
+        _pending = null;
+        PushUndo(Capture());
         Restore(_redo.Pop());
         Changed?.Invoke();
+    }
+
+    /// <summary>
+    /// Full-source underlay with any Blur annotations applied in source coordinates.
+    /// When there are no Blur annotations, returns <see cref="Source"/> directly with zero allocations.
+    /// Used by interactive views so moving/resizing <see cref="View"/> never re-crops or re-uploads pixels.
+    /// </summary>
+    public PixelBuffer ComposeFullSourceUnderlay(out bool isSharedSource)
+    {
+        bool hasBlur = false;
+        for (int i = 0; i < _annotations.Count; i++)
+        {
+            if (_annotations[i].Kind == AnnotationKind.Blur && _annotations[i].Points.Count >= 2)
+            {
+                hasBlur = true;
+                break;
+            }
+        }
+        if (!hasBlur)
+        {
+            isSharedSource = true;
+            return Source;
+        }
+
+        isSharedSource = false;
+        var image = Source.Clone();
+        foreach (var annotation in _annotations)
+        {
+            if (annotation.Kind != AnnotationKind.Blur || annotation.Points.Count < 2)
+                continue;
+            var (x, y, bw, bh) = ShapeMath.Bounds(annotation.Points);
+            int ix = (int)Math.Round(x);
+            int iy = (int)Math.Round(y);
+            int iw = Math.Max(1, (int)Math.Round(bw));
+            int ih = Math.Max(1, (int)Math.Round(bh));
+            int block = Math.Clamp((int)Math.Round(annotation.Stroke * 3), 6, 36);
+            image.Pixelate(ix, iy, iw, ih, block);
+        }
+        return image;
     }
 
     public PixelBuffer ComposeUnderlay()
@@ -255,10 +307,10 @@ public sealed class ShotDocument
         return image;
     }
 
-    public int BlurSignature()
+    /// <summary>Signature of blur annotations only (independent of <see cref="View"/>).</summary>
+    public int BlurOnlySignature()
     {
         var hash = new HashCode();
-        hash.Add(View);
         foreach (var annotation in _annotations)
         {
             if (annotation.Kind != AnnotationKind.Blur)
@@ -271,12 +323,28 @@ public sealed class ShotDocument
         return hash.ToHashCode();
     }
 
+    public int BlurSignature()
+    {
+        var hash = new HashCode();
+        hash.Add(View);
+        hash.Add(BlurOnlySignature());
+        return hash.ToHashCode();
+    }
+
     private void Commit(Action mutate)
     {
-        _undo.Push(Capture());
+        _pending = null;
+        PushUndo(Capture());
         _redo.Clear();
         mutate();
         Changed?.Invoke();
+    }
+
+    private void PushUndo(Snapshot snapshot)
+    {
+        _undo.AddLast(snapshot);
+        while (_undo.Count > MaxUndoDepth)
+            _undo.RemoveFirst();
     }
 
     private Snapshot Capture() => new()

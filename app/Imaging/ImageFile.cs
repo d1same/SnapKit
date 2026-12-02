@@ -71,14 +71,13 @@ internal static class ImageFile
                 {
                     try
                     {
-                        if (!EmptyClipboard())
-                            continue;
-                        if (SetClipboardData(CfDib, dibMem) == IntPtr.Zero)
-                            continue;
-                        dibMem = IntPtr.Zero;
-                        if (pngMem != IntPtr.Zero && SetClipboardData(pngFormat, pngMem) != IntPtr.Zero)
-                            pngMem = IntPtr.Zero;
-                        return true;
+                        if (EmptyClipboard() && SetClipboardData(CfDib, dibMem) != IntPtr.Zero)
+                        {
+                            dibMem = IntPtr.Zero;
+                            if (pngMem != IntPtr.Zero && SetClipboardData(pngFormat, pngMem) != IntPtr.Zero)
+                                pngMem = IntPtr.Zero;
+                            return true;
+                        }
                     }
                     finally
                     {
@@ -373,32 +372,44 @@ internal static class ImageFile
         try { System.Windows.Input.Mouse.Capture(null); } catch { /* ignore */ }
         using var pauseClickAway = ClickAway.Pause(owner);
         using var suspendTopmost = WindowChrome.SuspendTopmost(owner);
-
-        string ext = format == RecordingFormat.Gif ? ".gif" : ".mp4";
-        string filter = format == RecordingFormat.Gif
-            ? "Animated GIF|*.gif"
-            : "MP4 Video|*.mp4";
-        string initialDir = Environment.GetFolderPath(Environment.SpecialFolder.MyVideos);
-        if (!Directory.Exists(initialDir))
-            initialDir = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
-
-        var dialog = new Microsoft.Win32.SaveFileDialog
+        try
         {
-            Title = format == RecordingFormat.Gif ? "Save GIF recording" : "Save MP4 recording",
-            Filter = filter,
-            FileName = $"{Brand.Name}-{DateTime.Now:yyyyMMdd-HHmmss}{ext}",
-            InitialDirectory = Directory.Exists(initialDir) ? initialDir : "",
-            AddExtension = true,
-            OverwritePrompt = true
-        };
+            string ext = format == RecordingFormat.Gif ? ".gif" : ".mp4";
+            string filter = format == RecordingFormat.Gif
+                ? "Animated GIF|*.gif"
+                : "MP4 Video|*.mp4";
+            string initialDir = Environment.GetFolderPath(Environment.SpecialFolder.MyVideos);
+            if (!Directory.Exists(initialDir))
+                initialDir = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
 
-        bool? result = owner.AllowsTransparency
-            ? dialog.ShowDialog()
-            : dialog.ShowDialog(owner);
-        if (result != true)
-            return null;
+            var dialog = new Microsoft.Win32.SaveFileDialog
+            {
+                Title = format == RecordingFormat.Gif ? "Save GIF recording" : "Save MP4 recording",
+                Filter = filter,
+                FileName = $"{Brand.Name}-{DateTime.Now:yyyyMMdd-HHmmss}{ext}",
+                InitialDirectory = Directory.Exists(initialDir) ? initialDir : "",
+                AddExtension = true,
+                OverwritePrompt = true
+            };
 
-        File.Copy(sourcePath, dialog.FileName, overwrite: true);
-        return dialog.FileName;
+            bool? result = owner.AllowsTransparency
+                ? dialog.ShowDialog()
+                : dialog.ShowDialog(owner);
+            if (result != true)
+                return null;
+
+            File.Copy(sourcePath, dialog.FileName, overwrite: true);
+            return dialog.FileName;
+        }
+        finally
+        {
+            if (owner.IsVisible)
+            {
+                owner.Dispatcher.BeginInvoke(() =>
+                {
+                    try { owner.Activate(); } catch { /* closed */ }
+                }, DispatcherPriority.Input);
+            }
+        }
     }
 }

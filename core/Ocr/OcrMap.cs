@@ -16,8 +16,8 @@ public static class OcrMap
 {
     public static OcrBox ToImagePixels(OcrBox engine, int bitmapWidth, int bitmapHeight, int imageWidth, int imageHeight)
     {
-        double sx = imageWidth / (double)Math.Max(1, bitmapWidth);
-        double sy = imageHeight / (double)Math.Max(1, bitmapHeight);
+        double sx = Math.Max(1, imageWidth) / (double)Math.Max(1, bitmapWidth);
+        double sy = Math.Max(1, imageHeight) / (double)Math.Max(1, bitmapHeight);
         return new OcrBox(engine.X * sx, engine.Y * sy, Math.Max(0, engine.Width * sx), Math.Max(0, engine.Height * sy));
     }
 
@@ -31,8 +31,8 @@ public static class OcrMap
     /// </summary>
     public static OcrBox ToView(OcrBox imagePixels, int imageWidth, int imageHeight, double viewWidth, double viewHeight, double originX, double originY)
     {
-        double sx = viewWidth / Math.Max(1, imageWidth);
-        double sy = viewHeight / Math.Max(1, imageHeight);
+        double sx = Math.Max(0, viewWidth) / Math.Max(1, imageWidth);
+        double sy = Math.Max(0, viewHeight) / Math.Max(1, imageHeight);
         return new OcrBox(
             originX + imagePixels.X * sx,
             originY + imagePixels.Y * sy,

@@ -5,23 +5,38 @@ namespace SnapKit;
 
 internal static class WindowChrome
 {
-    public static void Place(Window window, int x, int y, int width, int height, double scale, bool topmost, bool activate, bool inTaskbar = false)
+    public static void Place(Window window, int x, int y, int width, int height, double scale, bool topmost, bool activate, bool inTaskbar = false, bool updateFrame = true)
     {
         width = Math.Max(1, width);
         height = Math.Max(1, height);
         scale = scale <= 0 ? 1 : scale;
-        window.Width = width / scale;
-        window.Height = height / scale;
-        window.Topmost = topmost;
         var hwnd = new WindowInteropHelper(window).Handle;
         if (hwnd == IntPtr.Zero)
+        {
+            window.Width = width / scale;
+            window.Height = height / scale;
+            window.Topmost = topmost;
             return;
-        StripFrame(hwnd, inTaskbar);
-        uint flags = NativeMethods.SwpFrameChanged | NativeMethods.SwpShowWindow;
+        }
+        if (updateFrame)
+            StripFrame(hwnd, inTaskbar);
+        uint flags = NativeMethods.SwpShowWindow;
+        if (updateFrame)
+            flags |= NativeMethods.SwpFrameChanged;
         if (!activate)
             flags |= NativeMethods.SwpNoActivate;
         var after = topmost ? NativeMethods.HwndTopmost : NativeMethods.HwndNotTopmost;
+        // Move/size the native HWND to the target monitor's physical coordinates FIRST so PerMonitorV2
+        // enters the destination monitor's DPI context cleanly without a wrong-DPI resize jump.
         NativeMethods.SetWindowPos(hwnd, after, x, y, width, height, flags);
+        if (window.Topmost != topmost)
+            window.Topmost = topmost;
+        double dipW = width / scale;
+        double dipH = height / scale;
+        if (Math.Abs(window.Width - dipW) > 0.5)
+            window.Width = dipW;
+        if (Math.Abs(window.Height - dipH) > 0.5)
+            window.Height = dipH;
     }
 
     public static void UseDarkTitle(Window window)
@@ -37,8 +52,8 @@ internal static class WindowChrome
         try
         {
             int enabled = 1;
-            NativeMethods.DwmSetWindowAttribute(hwnd, NativeMethods.DwmwaUseImmersiveDarkMode, ref enabled, sizeof(int));
-            NativeMethods.DwmSetWindowAttribute(hwnd, NativeMethods.DwmwaUseImmersiveDarkModeOld, ref enabled, sizeof(int));
+            if (NativeMethods.DwmSetWindowAttribute(hwnd, NativeMethods.DwmwaUseImmersiveDarkMode, ref enabled, sizeof(int)) != 0)
+                NativeMethods.DwmSetWindowAttribute(hwnd, NativeMethods.DwmwaUseImmersiveDarkModeOld, ref enabled, sizeof(int));
             int rounded = 2; // DWMWCP_ROUND
             NativeMethods.DwmSetWindowAttribute(hwnd, NativeMethods.DwmwaWindowCornerPreference, ref rounded, sizeof(int));
         }

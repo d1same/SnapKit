@@ -23,39 +23,43 @@ public static class SelectionAdjust
             return new IntRect(start.X + dx, start.Y + dy, start.Width, start.Height).Clamp(boundsWidth, boundsHeight, MinSize);
 
         int min = Math.Min(MinSize, Math.Min(Math.Max(1, boundsWidth), Math.Max(1, boundsHeight)));
-        int left = start.X;
-        int top = start.Y;
-        int right = start.Right;
-        int bottom = start.Bottom;
+        int left = Math.Clamp(start.X, 0, Math.Max(0, boundsWidth - min));
+        int top = Math.Clamp(start.Y, 0, Math.Max(0, boundsHeight - min));
+        int right = Math.Clamp(start.Right, Math.Min(boundsWidth, left + min), boundsWidth);
+        int bottom = Math.Clamp(start.Bottom, Math.Min(boundsHeight, top + min), boundsHeight);
+        int maxLeft = Math.Max(0, right - min);
+        int maxTop = Math.Max(0, bottom - min);
+        int minRight = Math.Min(boundsWidth, left + min);
+        int minBottom = Math.Min(boundsHeight, top + min);
         switch (edge)
         {
             case SelectionEdge.NorthWest:
-                left = Math.Clamp(start.X + dx, 0, start.Right - min);
-                top = Math.Clamp(start.Y + dy, 0, start.Bottom - min);
+                left = Math.Clamp(start.X + dx, 0, maxLeft);
+                top = Math.Clamp(start.Y + dy, 0, maxTop);
                 break;
             case SelectionEdge.North:
-                top = Math.Clamp(start.Y + dy, 0, start.Bottom - min);
+                top = Math.Clamp(start.Y + dy, 0, maxTop);
                 break;
             case SelectionEdge.NorthEast:
-                right = Math.Clamp(start.Right + dx, start.X + min, boundsWidth);
-                top = Math.Clamp(start.Y + dy, 0, start.Bottom - min);
+                right = Math.Clamp(start.Right + dx, minRight, boundsWidth);
+                top = Math.Clamp(start.Y + dy, 0, maxTop);
                 break;
             case SelectionEdge.East:
-                right = Math.Clamp(start.Right + dx, start.X + min, boundsWidth);
+                right = Math.Clamp(start.Right + dx, minRight, boundsWidth);
                 break;
             case SelectionEdge.SouthEast:
-                right = Math.Clamp(start.Right + dx, start.X + min, boundsWidth);
-                bottom = Math.Clamp(start.Bottom + dy, start.Y + min, boundsHeight);
+                right = Math.Clamp(start.Right + dx, minRight, boundsWidth);
+                bottom = Math.Clamp(start.Bottom + dy, minBottom, boundsHeight);
                 break;
             case SelectionEdge.South:
-                bottom = Math.Clamp(start.Bottom + dy, start.Y + min, boundsHeight);
+                bottom = Math.Clamp(start.Bottom + dy, minBottom, boundsHeight);
                 break;
             case SelectionEdge.SouthWest:
-                left = Math.Clamp(start.X + dx, 0, start.Right - min);
-                bottom = Math.Clamp(start.Bottom + dy, start.Y + min, boundsHeight);
+                left = Math.Clamp(start.X + dx, 0, maxLeft);
+                bottom = Math.Clamp(start.Bottom + dy, minBottom, boundsHeight);
                 break;
             case SelectionEdge.West:
-                left = Math.Clamp(start.X + dx, 0, start.Right - min);
+                left = Math.Clamp(start.X + dx, 0, maxLeft);
                 break;
         }
 

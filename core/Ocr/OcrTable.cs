@@ -382,26 +382,49 @@ public static class OcrTable
         if (uniq.Count < 2)
             return new List<double>();
 
-        // Compute exact row occupancy for each elementary interval [uniq[i], uniq[i+1]].
+        // Compute exact row occupancy for each elementary interval [uniq[i], uniq[i+1]]
+        // via O(W log W) per-row merged sweep-line (avoids O(W^2) inner scan on dense tables).
         int segCount = uniq.Count - 1;
-        var occ = new int[segCount];
-        for (int s = 0; s < segCount; s++)
+        var diff = new int[segCount + 1];
+        for (int r = 0; r < rows.Count; r++)
         {
-            double mid = (uniq[s] + uniq[s + 1]) * 0.5;
-            int count = 0;
-            for (int r = 0; r < rows.Count; r++)
+            var row = rows[r];
+            if (row.Count == 0)
+                continue;
+            // Words in each row are sorted by X; merge overlapping spans so each row contributes at most +1.
+            double spanStart = row[0].X;
+            double spanEnd = row[0].Right;
+            for (int k = 1; k <= row.Count; k++)
             {
-                var row = rows[r];
-                for (int k = 0; k < row.Count; k++)
+                if (k < row.Count && row[k].X <= spanEnd + 0.25)
                 {
-                    if (row[k].X <= mid && row[k].Right >= mid)
-                    {
-                        count++;
-                        break;
-                    }
+                    if (row[k].Right > spanEnd)
+                        spanEnd = row[k].Right;
+                    continue;
+                }
+
+                int s0 = FindSegmentIndex(uniq, spanStart + 0.125);
+                int s1 = FindSegmentIndex(uniq, spanEnd - 0.125);
+                if (s0 >= 0 && s1 >= s0 && s0 < segCount)
+                {
+                    diff[s0]++;
+                    diff[Math.Min(s1 + 1, segCount)]--;
+                }
+
+                if (k < row.Count)
+                {
+                    spanStart = row[k].X;
+                    spanEnd = row[k].Right;
                 }
             }
-            occ[s] = count;
+        }
+
+        var occ = new int[segCount];
+        int running = 0;
+        for (int s = 0; s < segCount; s++)
+        {
+            running += diff[s];
+            occ[s] = running;
         }
 
         // Collect maximal zero-crossing gutters strictly inside [minX, maxX].
@@ -547,12 +570,32 @@ public static class OcrTable
             {
                 double splitX = g.CrossingRows == 0
                     ? (g.X0 + g.X1) * 0.5
-                    : Math.Max(g.X0, Median(rightStarts) - Math.Min(3.0, minGap * 0.4));
+                    : Math.Clamp(Median(rightStarts) - Math.Min(3.0, minGap * 0.4), g.X0, g.X1);
                 splits.Add(splitX);
             }
         }
 
+        splits.Sort();
         return splits;
+    }
+
+    private static int FindSegmentIndex(List<double> uniq, double x)
+    {
+        int lo = 0;
+        int hi = uniq.Count - 2;
+        if (hi < 0 || x < uniq[0] || x > uniq[^1])
+            return -1;
+        while (lo <= hi)
+        {
+            int mid = lo + ((hi - lo) >> 1);
+            if (x < uniq[mid])
+                hi = mid - 1;
+            else if (x > uniq[mid + 1])
+                lo = mid + 1;
+            else
+                return mid;
+        }
+        return Math.Clamp(hi, 0, uniq.Count - 2);
     }
 
     private static int ColumnIndex(OcrWordBox w, List<double> splits, double charW)

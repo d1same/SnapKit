@@ -10,22 +10,31 @@ public sealed class PixelBuffer
 
     public PixelBuffer(int width, int height)
     {
-        if (width <= 0 || height <= 0)
-            throw new ArgumentOutOfRangeException(nameof(width), "Width and height must be positive.");
+        int byteCount = ComputeByteLength(width, height);
         Width = width;
         Height = height;
-        Pixels = new byte[width * height * 4];
+        Pixels = new byte[byteCount];
     }
 
     public PixelBuffer(int width, int height, byte[] pixels)
     {
-        if (width <= 0 || height <= 0)
-            throw new ArgumentOutOfRangeException(nameof(width), "Width and height must be positive.");
-        if (pixels.Length < width * height * 4)
+        ArgumentNullException.ThrowIfNull(pixels);
+        int byteCount = ComputeByteLength(width, height);
+        if (pixels.Length < byteCount)
             throw new ArgumentException("Pixel buffer is smaller than width * height * 4.", nameof(pixels));
         Width = width;
         Height = height;
         Pixels = pixels;
+    }
+
+    private static int ComputeByteLength(int width, int height)
+    {
+        if (width <= 0 || height <= 0)
+            throw new ArgumentOutOfRangeException(nameof(width), "Width and height must be positive.");
+        long bytes = (long)width * height * 4L;
+        if (bytes > Array.MaxLength)
+            throw new ArgumentOutOfRangeException(nameof(width), $"Image dimensions {width}x{height} exceed maximum buffer size.");
+        return (int)bytes;
     }
 
     public PixelBuffer Clone()
@@ -68,6 +77,8 @@ public sealed class PixelBuffer
 
     public void SetPixel(int x, int y, byte b, byte g, byte r, byte a = 255)
     {
+        if ((uint)x >= (uint)Width || (uint)y >= (uint)Height)
+            throw new ArgumentOutOfRangeException(nameof(x));
         int i = (y * Width + x) * 4;
         Pixels[i] = b;
         Pixels[i + 1] = g;
@@ -77,6 +88,8 @@ public sealed class PixelBuffer
 
     public (byte B, byte G, byte R, byte A) GetPixel(int x, int y)
     {
+        if ((uint)x >= (uint)Width || (uint)y >= (uint)Height)
+            throw new ArgumentOutOfRangeException(nameof(x));
         int i = (y * Width + x) * 4;
         return (Pixels[i], Pixels[i + 1], Pixels[i + 2], Pixels[i + 3]);
     }
@@ -101,7 +114,9 @@ public sealed class PixelBuffer
         if (w <= 0 || h <= 0)
             throw new ArgumentOutOfRangeException(nameof(w));
         var dest = new PixelBuffer(w, h);
-        dest.ForceOpaque();
+        bool fullyInside = x >= 0 && y >= 0 && w <= Width - x && h <= Height - y;
+        if (!fullyInside)
+            dest.ForceOpaque();
         for (int row = 0; row < h; row++)
         {
             int sy = y + row;
@@ -118,7 +133,7 @@ public sealed class PixelBuffer
             }
             if (sx >= Width || copyW <= 0)
                 continue;
-            if (sx + copyW > Width)
+            if (copyW > Width - sx)
                 copyW = Width - sx;
             Buffer.BlockCopy(Pixels, sy * Stride + sx * 4, dest.Pixels, row * dest.Stride + dx * 4, copyW * 4);
         }
@@ -211,17 +226,46 @@ public sealed class PixelBuffer
         if (newWidth <= 0 || newHeight <= 0)
             throw new ArgumentOutOfRangeException(nameof(newWidth));
         var dst = new PixelBuffer(newWidth, newHeight);
+        if (newWidth == Width && newHeight == Height)
+        {
+            Buffer.BlockCopy(Pixels, 0, dst.Pixels, 0, Width * Height * 4);
+            return dst;
+        }
+        double scaleX = (double)Width / newWidth;
+        double scaleY = (double)Height / newHeight;
+        int maxX = Width - 1;
+        int maxY = Height - 1;
         for (int y = 0; y < newHeight; y++)
         {
-            int sy = y * Height / newHeight;
+            double fy = (y + 0.5) * scaleY - 0.5;
+            int y0 = Math.Clamp((int)Math.Floor(fy), 0, maxY);
+            int y1 = Math.Min(maxY, y0 + 1);
+            double wy = Math.Clamp(fy - y0, 0, 1);
+            double wy0 = 1.0 - wy;
+            int row0 = y0 * Stride;
+            int row1 = y1 * Stride;
+            int dstRow = y * dst.Stride;
             for (int x = 0; x < newWidth; x++)
             {
-                int sx = x * Width / newWidth;
-                int si = (sy * Width + sx) * 4;
-                int di = (y * newWidth + x) * 4;
-                dst.Pixels[di] = Pixels[si];
-                dst.Pixels[di + 1] = Pixels[si + 1];
-                dst.Pixels[di + 2] = Pixels[si + 2];
+                double fx = (x + 0.5) * scaleX - 0.5;
+                int x0 = Math.Clamp((int)Math.Floor(fx), 0, maxX);
+                int x1 = Math.Min(maxX, x0 + 1);
+                double wx = Math.Clamp(fx - x0, 0, 1);
+                double wx0 = 1.0 - wx;
+                double w00 = wx0 * wy0;
+                double w10 = wx * wy0;
+                double w01 = wx0 * wy;
+                double w11 = wx * wy;
+
+                int i00 = row0 + x0 * 4;
+                int i10 = row0 + x1 * 4;
+                int i01 = row1 + x0 * 4;
+                int i11 = row1 + x1 * 4;
+                int di = dstRow + x * 4;
+
+                dst.Pixels[di] = (byte)(Pixels[i00] * w00 + Pixels[i10] * w10 + Pixels[i01] * w01 + Pixels[i11] * w11 + 0.5);
+                dst.Pixels[di + 1] = (byte)(Pixels[i00 + 1] * w00 + Pixels[i10 + 1] * w10 + Pixels[i01 + 1] * w01 + Pixels[i11 + 1] * w11 + 0.5);
+                dst.Pixels[di + 2] = (byte)(Pixels[i00 + 2] * w00 + Pixels[i10 + 2] * w10 + Pixels[i01 + 2] * w01 + Pixels[i11 + 2] * w11 + 0.5);
                 dst.Pixels[di + 3] = 255;
             }
         }

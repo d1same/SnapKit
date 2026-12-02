@@ -45,7 +45,11 @@ internal static class MonitorQuery
             uint dpiX = 96, dpiY = 96;
             try
             {
-                NativeMethods.GetDpiForMonitor(monitor, 0, out dpiX, out dpiY);
+                if (NativeMethods.GetDpiForMonitor(monitor, 0, out uint dx, out uint dy) == 0 && dx > 0)
+                {
+                    dpiX = dx;
+                    dpiY = dy;
+                }
             }
             catch
             {
@@ -53,7 +57,7 @@ internal static class MonitorQuery
             }
 
             var bounds = info.Monitor;
-            if (rectPtr != IntPtr.Zero && bounds.Width <= 0)
+            if (rectPtr != IntPtr.Zero && (bounds.Width <= 0 || bounds.Height <= 0))
                 bounds = Marshal.PtrToStructure<NativeMethods.Rect>(rectPtr);
 
             list.Add(new MonitorInfo

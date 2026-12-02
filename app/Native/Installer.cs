@@ -75,6 +75,8 @@ internal static class Installer
 
     public static void Uninstall()
     {
+        if (PackagedRuntime.IsPackaged)
+            return;
         try { StartupRegistration.Apply(false); } catch { /* the startup value may already be gone */ }
 
         try
@@ -98,6 +100,7 @@ internal static class Installer
         if (!Directory.Exists(DirectoryPath))
             return;
 
+        bool anyLocked = false;
         foreach (var file in Directory.EnumerateFiles(DirectoryPath, "*", SearchOption.AllDirectories))
         {
             try
@@ -107,36 +110,63 @@ internal static class Installer
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                NativeMethods.MoveFileEx(file, null, NativeMethods.MoveFileDelayUntilReboot);
+                anyLocked = true;
             }
         }
 
         try
         {
-            if (!Directory.EnumerateFileSystemEntries(DirectoryPath).Any())
+            if (!anyLocked && !Directory.EnumerateFileSystemEntries(DirectoryPath).Any())
+            {
                 Directory.Delete(DirectoryPath, recursive: false);
-            else
-                NativeMethods.MoveFileEx(DirectoryPath, null, NativeMethods.MoveFileDelayUntilReboot);
+                return;
+            }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch
         {
-            NativeMethods.MoveFileEx(DirectoryPath, null, NativeMethods.MoveFileDelayUntilReboot);
+            anyLocked = true;
+        }
+
+        // Standard (non-admin) users cannot use MOVEFILE_DELAY_UNTIL_REBOOT.
+        // Spawn a detached silent cleanup cmd after this process exits to delete the self-locked install folder.
+        if (anyLocked)
+        {
+            try
+            {
+                string fullDir = Path.GetFullPath(DirectoryPath);
+                if (!fullDir.Contains('"') && Directory.Exists(fullDir))
+                {
+                    Process.Start(new ProcessStartInfo("cmd.exe", $"/c ping -n 3 127.0.0.1 >nul & rmdir /s /q \"{fullDir}\"")
+                    {
+                        CreateNoWindow = true,
+                        WindowStyle = ProcessWindowStyle.Hidden,
+                        UseShellExecute = false
+                    });
+                }
+            }
+            catch
+            {
+                // Best effort.
+            }
         }
     }
 
     private static bool TryReplace(string source, string destination)
     {
+        string tmp = destination + ".new";
         for (int attempt = 0; attempt < 8; attempt++)
         {
             try
             {
                 if (File.Exists(destination))
                     File.SetAttributes(destination, FileAttributes.Normal);
-                File.Copy(source, destination, overwrite: true);
+                File.Copy(source, tmp, overwrite: true);
+                File.Move(tmp, destination, overwrite: true);
                 return true;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
+                try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
                 StopOtherCopies();
                 Thread.Sleep(300);
             }
@@ -175,13 +205,27 @@ internal static class Installer
     {
         var shellType = Type.GetTypeFromProgID("WScript.Shell")
             ?? throw new InvalidOperationException("Windows shell shortcuts are unavailable.");
-        dynamic shell = Activator.CreateInstance(shellType)
-            ?? throw new InvalidOperationException("Windows shell shortcuts are unavailable.");
-        dynamic shortcut = shell.CreateShortcut(linkPath);
-        shortcut.TargetPath = target;
-        shortcut.WorkingDirectory = Path.GetDirectoryName(target);
-        shortcut.Description = Brand.Name;
-        shortcut.Save();
+        object? shellObj = null;
+        object? shortcutObj = null;
+        try
+        {
+            shellObj = Activator.CreateInstance(shellType)
+                ?? throw new InvalidOperationException("Windows shell shortcuts are unavailable.");
+            dynamic shell = shellObj;
+            shortcutObj = shell.CreateShortcut(linkPath);
+            dynamic shortcut = shortcutObj!;
+            shortcut.TargetPath = target;
+            shortcut.WorkingDirectory = Path.GetDirectoryName(target);
+            shortcut.Description = Brand.Name;
+            shortcut.Save();
+        }
+        finally
+        {
+            if (shortcutObj != null && System.Runtime.InteropServices.Marshal.IsComObject(shortcutObj))
+                System.Runtime.InteropServices.Marshal.FinalReleaseComObject(shortcutObj);
+            if (shellObj != null && System.Runtime.InteropServices.Marshal.IsComObject(shellObj))
+                System.Runtime.InteropServices.Marshal.FinalReleaseComObject(shellObj);
+        }
     }
 
     private static void RegisterUninstall(string exe)

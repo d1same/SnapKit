@@ -56,6 +56,14 @@ internal sealed class ToolbarView : StackPanel
     private readonly TextBlock _copiedText;
     private readonly TextBlock _statusText;
     private bool _sync;
+    private EditorTool? _lastTool;
+    private string? _lastSwatchHex;
+    private double _lastStroke = double.NaN;
+    private ShapeFillMode? _lastFill;
+    private BackdropPreset? _lastBackdrop;
+    private bool? _lastStampActive;
+    private static readonly Thickness SwatchThin = new(1);
+    private static readonly Thickness SwatchThick = new(2);
 
     public ToolbarView(bool showFit)
     {
@@ -487,6 +495,20 @@ internal sealed class ToolbarView : StackPanel
     public event Action? ZoomInClicked;
     public event Action? ZoomOutClicked;
 
+    /// <summary>Fast-path dimension text update used while moving/resizing the capture box.</summary>
+    public void UpdateDimensions(int width, int height, BackdropPreset backdrop)
+    {
+        if (backdrop == BackdropPreset.None)
+        {
+            _dims.Text = $"{width}×{height}";
+        }
+        else
+        {
+            var m = BackdropLayout.Measure(backdrop, width, height);
+            _dims.Text = $"{width}×{height} → {m.TotalWidth}×{m.TotalHeight}";
+        }
+    }
+
     public void Sync(EditorSession session)
     {
         _sync = true;
@@ -518,14 +540,18 @@ internal sealed class ToolbarView : StackPanel
 
     private void HighlightStamp(bool active, string note)
     {
-        _stampChip.Background = active ? Palette.ActiveSurface : Palette.Group;
-        _stampChip.BorderBrush = active ? Palette.ActiveSurface : Palette.Line;
-        var ink = active ? Palette.Ink : Palette.Muted;
-        _stampLabel.Foreground = ink;
-        _stampLabel.FontWeight = active ? FontWeights.SemiBold : FontWeights.Medium;
-        LucideIcons.Recolor(_stampIcon, ink);
-        _stampNoteBox.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
-        if (!_stampNote.IsKeyboardFocusWithin)
+        if (_lastStampActive != active)
+        {
+            _lastStampActive = active;
+            _stampChip.Background = active ? Palette.ActiveSurface : Palette.Group;
+            _stampChip.BorderBrush = active ? Palette.ActiveSurface : Palette.Line;
+            var ink = active ? Palette.Ink : Palette.Muted;
+            _stampLabel.Foreground = ink;
+            _stampLabel.FontWeight = active ? FontWeights.SemiBold : FontWeights.Medium;
+            LucideIcons.Recolor(_stampIcon, ink);
+            _stampNoteBox.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+        }
+        if (!_stampNote.IsKeyboardFocusWithin && _stampNote.Text != note)
             _stampNote.Text = note;
     }
 
@@ -789,6 +815,9 @@ internal sealed class ToolbarView : StackPanel
 
     private void HighlightTool(EditorTool tool)
     {
+        if (_lastTool == tool)
+            return;
+        _lastTool = tool;
         foreach (var (key, chip) in _tools)
         {
             bool active = key == tool;
@@ -799,17 +828,33 @@ internal sealed class ToolbarView : StackPanel
 
     private void HighlightSwatch(string hex)
     {
+        if (string.Equals(_lastSwatchHex, hex, StringComparison.OrdinalIgnoreCase))
+            return;
+        _lastSwatchHex = hex;
         foreach (var (key, chip) in _swatches)
         {
             bool active = key.Equals(hex, StringComparison.OrdinalIgnoreCase);
             chip.BorderBrush = active ? Palette.Text : Palette.LineStrong;
-            chip.BorderThickness = new Thickness(active ? 2 : 1);
+            chip.BorderThickness = active ? SwatchThick : SwatchThin;
         }
     }
 
     private void HighlightSize(double stroke)
     {
-        double nearest = _sizes.Keys.OrderBy(size => Math.Abs(size - stroke)).First();
+        if (Math.Abs(_lastStroke - stroke) < 0.01)
+            return;
+        _lastStroke = stroke;
+        double nearest = double.NaN;
+        double bestDiff = double.MaxValue;
+        foreach (var size in _sizes.Keys)
+        {
+            double diff = Math.Abs(size - stroke);
+            if (diff < bestDiff)
+            {
+                bestDiff = diff;
+                nearest = size;
+            }
+        }
         foreach (var (size, chip) in _sizes)
         {
             bool active = Math.Abs(size - nearest) < 0.1;
@@ -821,6 +866,9 @@ internal sealed class ToolbarView : StackPanel
 
     private void HighlightFill(ShapeFillMode mode)
     {
+        if (_lastFill == mode)
+            return;
+        _lastFill = mode;
         foreach (var (key, chip) in _fills)
         {
             bool active = key == mode;
@@ -831,6 +879,9 @@ internal sealed class ToolbarView : StackPanel
 
     private void HighlightBackdrop(BackdropPreset preset)
     {
+        if (_lastBackdrop == preset)
+            return;
+        _lastBackdrop = preset;
         foreach (var (key, chip) in _backdrops)
         {
             bool active = key == preset;

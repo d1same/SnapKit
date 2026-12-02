@@ -36,6 +36,7 @@ internal sealed class OcrSelectWindow : Window
     private readonly UIElement _tableModeIcon;
     private readonly Button? _copyAllBtn;
     private readonly List<Border> _boxes = new();
+    private readonly List<byte> _boxStates = new();
     private readonly HashSet<int> _selected = new();
     private Rectangle? _band;
     private bool _tableMode;
@@ -292,6 +293,7 @@ internal sealed class OcrSelectWindow : Window
         int viewH = Math.Max(1, (int)Math.Round(_image.Height * fit));
         double dipW = viewW / scale;
         double dipH = viewH / scale;
+        RenderOptions.SetBitmapScalingMode(_picture, fit < 0.99 ? BitmapScalingMode.HighQuality : BitmapScalingMode.NearestNeighbor);
         _picture.Width = dipW;
         _picture.Height = dipH;
         _guides.Width = dipW;
@@ -317,6 +319,7 @@ internal sealed class OcrSelectWindow : Window
         _builtHeight = _marks.Height;
         _marks.Children.Clear();
         _boxes.Clear();
+        _boxStates.Clear();
         for (int i = 0; i < _page.Words.Count; i++)
         {
             var word = _page.Words[i];
@@ -326,6 +329,8 @@ internal sealed class OcrSelectWindow : Window
                 Width = Math.Max(2, placed.Width),
                 Height = Math.Max(2, placed.Height),
                 Background = Idle,
+                BorderBrush = BoxEdge,
+                BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(2),
                 IsHitTestVisible = false
             };
@@ -333,6 +338,7 @@ internal sealed class OcrSelectWindow : Window
             Canvas.SetTop(box, placed.Y);
             _marks.Children.Add(box);
             _boxes.Add(box);
+            _boxStates.Add(0);
         }
         BuildGuides();
         Paint();
@@ -555,11 +561,12 @@ internal sealed class OcrSelectWindow : Window
         for (int i = 0; i < _boxes.Count; i++)
         {
             bool selected = _selected.Contains(i);
-            _boxes[i].Background = selected
-                ? On
-                : i == _hover ? Hot : Idle;
-            _boxes[i].BorderBrush = selected ? BoxEdgeOn : BoxEdge;
-            _boxes[i].BorderThickness = new Thickness(1);
+            byte state = selected ? (byte)2 : (i == _hover ? (byte)1 : (byte)0);
+            if (_boxStates[i] == state)
+                continue;
+            _boxStates[i] = state;
+            _boxes[i].Background = state == 2 ? On : (state == 1 ? Hot : Idle);
+            _boxes[i].BorderBrush = state == 2 ? BoxEdgeOn : BoxEdge;
         }
     }
 

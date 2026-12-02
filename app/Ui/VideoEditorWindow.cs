@@ -76,6 +76,7 @@ internal sealed class VideoEditorWindow : Window
     private double _currentTime;
     private bool _playing;
     private bool _exporting;
+    private bool _closed;
     private bool _mediaLoaded;
     private DateTime _gifPlayAnchorUtc;
     private double _gifPlayAnchorSec;
@@ -373,6 +374,7 @@ internal sealed class VideoEditorWindow : Window
         _overlay.MouseLeftButtonDown += OnCanvasDown;
         _overlay.MouseMove += OnCanvasMove;
         _overlay.MouseLeftButtonUp += OnCanvasUp;
+        _overlay.LostMouseCapture += OnCanvasLostCapture;
         stageGrid.Children.Add(_overlay);
 
         _inlineHost = new Canvas
@@ -525,8 +527,21 @@ internal sealed class VideoEditorWindow : Window
         };
         Closed += (_, _) =>
         {
+            _closed = true;
             _playbackTimer.Stop();
-            _exportCts?.Cancel();
+            _playbackTimer.Tick -= OnPlaybackTick;
+            _track.Changed -= OnTrackChanged;
+            try
+            {
+                _exportCts?.Cancel();
+                _exportCts?.Dispose();
+                _exportCts = null;
+            }
+            catch { /* ignore */ }
+            _gifFrames.Clear();
+            _gifFrameStarts.Clear();
+            if (_gifImage != null)
+                _gifImage.Source = null;
             try
             {
                 _media?.Stop();
@@ -715,6 +730,8 @@ internal sealed class VideoEditorWindow : Window
 
     private void RefreshUi()
     {
+        if (_closed)
+            return;
         foreach (var (mode, chip) in _toolButtons)
             PaintToolChip(chip, _tool == mode);
 
@@ -987,6 +1004,37 @@ internal sealed class VideoEditorWindow : Window
         }
     }
 
+    private void OnCanvasLostCapture(object sender, MouseEventArgs e)
+    {
+        if (_resizingSelected)
+        {
+            _resizingSelected = false;
+            _resizeSnapshot = null;
+            _overlay.InvalidateVisual();
+        }
+        if (_movingSelected && _selectedId.HasValue && _track.Find(_selectedId.Value) is { } sel)
+        {
+            _movingSelected = false;
+            if (Math.Abs(_moveTotalDx) > 0.01 || Math.Abs(_moveTotalDy) > 0.01)
+            {
+                for (int i = 0; i < sel.Annotation.Points.Count; i++)
+                {
+                    var p = sel.Annotation.Points[i];
+                    sel.Annotation.Points[i] = new PointD(p.X - _moveTotalDx, p.Y - _moveTotalDy);
+                }
+            }
+            _moveTotalDx = 0;
+            _moveTotalDy = 0;
+            _overlay.InvalidateVisual();
+        }
+        if (_draggingNew)
+        {
+            _draggingNew = false;
+            _draft = null;
+            _overlay.InvalidateVisual();
+        }
+    }
+
     private void BeginInlineText(TimedAnnotation item)
     {
         CommitInlineText();
@@ -1150,7 +1198,19 @@ internal sealed class VideoEditorWindow : Window
             if (hole.Width >= 2 && hole.Height >= 2)
             {
                 var view = new Rect(0, 0, _overlay.Width, _overlay.Height);
-                var dim = new CombinedGeometry(GeometryCombineMode.Exclude, new RectangleGeometry(view), new RectangleGeometry(hole));
+                var dim = new StreamGeometry { FillRule = FillRule.EvenOdd };
+                using (var ctx = dim.Open())
+                {
+                    ctx.BeginFigure(view.TopLeft, isFilled: true, isClosed: true);
+                    ctx.LineTo(view.TopRight, isStroked: false, isSmoothJoin: false);
+                    ctx.LineTo(view.BottomRight, isStroked: false, isSmoothJoin: false);
+                    ctx.LineTo(view.BottomLeft, isStroked: false, isSmoothJoin: false);
+                    ctx.BeginFigure(hole.TopLeft, isFilled: true, isClosed: true);
+                    ctx.LineTo(hole.TopRight, isStroked: false, isSmoothJoin: false);
+                    ctx.LineTo(hole.BottomRight, isStroked: false, isSmoothJoin: false);
+                    ctx.LineTo(hole.BottomLeft, isStroked: false, isSmoothJoin: false);
+                }
+                dim.Freeze();
                 dc.PushOpacity(spot.Opacity);
                 dc.DrawGeometry(Palette.Brush(spot.Spot.ColorHex, 0x8C), null, dim);
                 dc.Pop();
@@ -1162,13 +1222,57 @@ internal sealed class VideoEditorWindow : Window
         {
             var mark = _resizingSelected && _resizeSnapshot != null ? _resizeSnapshot : sel.Annotation;
             var (bx, by, bw, bh) = ShapeMath.Bounds(mark.Points, pad: 6);
-            var selPen = new Pen(Palette.TextBright, 1.25) { DashStyle = DashStyles.Dash };
-            dc.DrawRectangle(null, selPen, new Rect(bx, by, Math.Max(14, bw), Math.Max(14, bh)));
+            dc.DrawRectangle(null, SelectionDashPen, new Rect(bx, by, Math.Max(14, bw), Math.Max(14, bh)));
 
-            var handlePen = new Pen(Palette.Ink, 1.5);
             foreach (var h in AnnotationHandles.For(mark))
-                dc.DrawEllipse(Palette.TextBright, handlePen, new Point(h.Position.X, h.Position.Y), 5.5, 5.5);
+                dc.DrawEllipse(Palette.TextBright, HandleBorderPen, new Point(h.Position.X, h.Position.Y), 5.5, 5.5);
         }
+    }
+
+    private static readonly Pen SelectionDashPen = CreateFrozenDashPen(Palette.TextBright, 1.25);
+    private static readonly Pen BlurIdleDashPen = CreateFrozenDashPen(Palette.LineStrong, 1.25);
+    private static readonly Pen HandleBorderPen = CreateFrozenPen(Palette.Ink, 1.5);
+    private static readonly Typeface BlurTagTypeface = new(Palette.Mono, FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
+    private static readonly SolidColorBrush BlurTagBg = Palette.Freeze(0x15, 0x15, 0x15, 0xD8);
+    private static readonly Dictionary<int, DrawingBrush> BlurTileBrushes = new();
+
+    private static Pen CreateFrozenPen(Brush brush, double thickness)
+    {
+        var pen = new Pen(brush, thickness);
+        pen.Freeze();
+        return pen;
+    }
+
+    private static Pen CreateFrozenDashPen(Brush brush, double thickness)
+    {
+        var pen = new Pen(brush, thickness) { DashStyle = DashStyles.Dash };
+        pen.Freeze();
+        return pen;
+    }
+
+    private static DrawingBrush GetBlurTileBrush(int tileSize)
+    {
+        if (BlurTileBrushes.TryGetValue(tileSize, out var cached))
+            return cached;
+
+        var dark = Palette.Freeze(0x1C, 0x1C, 0x1C, 0xCC);
+        var light = Palette.Freeze(0x2E, 0x2E, 0x2E, 0xCC);
+        double t = tileSize;
+        var group = new DrawingGroup();
+        group.Children.Add(new GeometryDrawing(dark, null, new RectangleGeometry(new Rect(0, 0, t * 2, t * 2))));
+        group.Children.Add(new GeometryDrawing(light, null, new RectangleGeometry(new Rect(t, 0, t, t))));
+        group.Children.Add(new GeometryDrawing(light, null, new RectangleGeometry(new Rect(0, t, t, t))));
+        group.Freeze();
+
+        var brush = new DrawingBrush(group)
+        {
+            TileMode = TileMode.Tile,
+            Viewport = new Rect(0, 0, t * 2, t * 2),
+            ViewportUnits = BrushMappingMode.Absolute
+        };
+        brush.Freeze();
+        BlurTileBrushes[tileSize] = brush;
+        return brush;
     }
 
     private static void DrawBlurPreview(DrawingContext dc, Rect rect, double stroke, double opacity, bool isDraft)
@@ -1176,29 +1280,9 @@ internal sealed class VideoEditorWindow : Window
         if (rect.Width < 2 || rect.Height < 2)
             return;
 
-        double tile = Math.Clamp(Math.Round(stroke * 3), 8, 28);
-        var lightTile = Palette.Freeze(0x2E, 0x2E, 0x2E, 0xCC);
-        var darkTile = Palette.Freeze(0x1C, 0x1C, 0x1C, 0xCC);
-
+        int tile = (int)Math.Clamp(Math.Round(stroke * 3), 8, 28);
         dc.PushOpacity(opacity);
-        dc.PushClip(new RectangleGeometry(rect));
-        dc.DrawRectangle(darkTile, null, rect);
-
-        int cols = (int)Math.Ceiling(rect.Width / tile);
-        int rows = (int)Math.Ceiling(rect.Height / tile);
-        for (int r = 0; r < rows; r++)
-        {
-            for (int c = 0; c < cols; c++)
-            {
-                if (((r + c) & 1) == 0)
-                    continue;
-                dc.DrawRectangle(lightTile, null, new Rect(rect.X + c * tile, rect.Y + r * tile, tile, tile));
-            }
-        }
-        dc.Pop();
-
-        var borderPen = new Pen(isDraft ? Palette.TextBright : Palette.LineStrong, 1.25) { DashStyle = DashStyles.Dash };
-        dc.DrawRectangle(null, borderPen, rect);
+        dc.DrawRectangle(GetBlurTileBrush(tile), isDraft ? SelectionDashPen : BlurIdleDashPen, rect);
 
         if (rect.Width >= 42 && rect.Height >= 20)
         {
@@ -1206,11 +1290,11 @@ internal sealed class VideoEditorWindow : Window
                 "BLUR",
                 System.Globalization.CultureInfo.CurrentUICulture,
                 FlowDirection.LeftToRight,
-                new Typeface(Palette.Mono, FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal),
+                BlurTagTypeface,
                 10,
                 Palette.Text,
                 1.0);
-            dc.DrawRoundedRectangle(Palette.Freeze(0x15, 0x15, 0x15, 0xD8), null, new Rect(rect.X + 4, rect.Y + 4, tag.Width + 8, tag.Height + 3), 3, 3);
+            dc.DrawRoundedRectangle(BlurTagBg, null, new Rect(rect.X + 4, rect.Y + 4, tag.Width + 8, tag.Height + 3), 3, 3);
             dc.DrawText(tag, new Point(rect.X + 8, rect.Y + 5));
         }
         dc.Pop();
@@ -1235,9 +1319,11 @@ internal sealed class VideoEditorWindow : Window
         _statusText.Text = "Rendering annotated video… 0%";
 
         _exportCts?.Cancel();
+        _exportCts?.Dispose();
         _exportCts = new CancellationTokenSource();
         var progress = new Progress<double>(p =>
         {
+            if (_closed) return;
             int pct = (int)Math.Round(Math.Clamp(p, 0, 1) * 100);
             _statusText.Text = $"Rendering annotated video… {pct}%";
         });
@@ -1245,6 +1331,8 @@ internal sealed class VideoEditorWindow : Window
         try
         {
             var exported = await VideoAnnotationExporter.ExportAsync(_source, _track, Dispatcher, progress, _exportCts.Token);
+            if (_closed)
+                return null;
             _cachedExport = exported;
             _cachedExportVersion = _trackVersion;
             _statusText.Foreground = Palette.Muted;
@@ -1257,15 +1345,21 @@ internal sealed class VideoEditorWindow : Window
         }
         catch (Exception ex)
         {
-            _statusText.Foreground = Palette.Danger;
-            _statusText.Text = "Export failed: " + ex.Message;
+            if (!_closed)
+            {
+                _statusText.Foreground = Palette.Danger;
+                _statusText.Text = "Export failed: " + ex.Message;
+            }
             return null;
         }
         finally
         {
             _exporting = false;
-            SetActionsEnabled(true);
-            RefreshUi();
+            if (!_closed)
+            {
+                SetActionsEnabled(true);
+                RefreshUi();
+            }
         }
     }
 
@@ -1640,6 +1734,9 @@ internal sealed class VideoEditorWindow : Window
         private double _dragAnchorX;
         private double _dragOrigStart;
         private double _dragOrigEnd;
+        private double? _previewTrimStart;
+        private double? _previewTrimEnd;
+        private readonly List<(Guid Id, Border Bar, TextBlock Label)> _clipRows = new();
 
         public event Action<double>? SeekRequested;
         public event Action<Guid?>? SelectionRequested;
@@ -1671,6 +1768,11 @@ internal sealed class VideoEditorWindow : Window
             _scrubCanvas.MouseLeftButtonDown += OnScrubDown;
             _scrubCanvas.MouseMove += OnScrubMove;
             _scrubCanvas.MouseLeftButtonUp += OnScrubUp;
+            _scrubCanvas.LostMouseCapture += (_, _) =>
+            {
+                if (_drag is DragMode.Seek or DragMode.TrimStart or DragMode.TrimEnd)
+                    FinishScrubDrag(commit: true);
+            };
             _scrubCanvas.SizeChanged += (_, _) => LayoutScrubber();
 
             var scrubBorder = new Border
@@ -1711,7 +1813,25 @@ internal sealed class VideoEditorWindow : Window
             _playheadSec = playheadSec;
             _selectedId = selectedId;
             LayoutScrubber();
+            // Never tear down clip visuals mid-drag — tearing down the active bar breaks mouse capture!
+            if (_drag is DragMode.ClipMove or DragMode.ClipLeft or DragMode.ClipRight)
+            {
+                UpdateClipHighlights();
+                return;
+            }
             RebuildClips();
+        }
+
+        private void UpdateClipHighlights()
+        {
+            foreach (var (id, bar, label) in _clipRows)
+            {
+                bool isSel = _selectedId == id;
+                bar.Background = isSel ? Palette.ActiveSurface : Palette.Elevated;
+                bar.BorderBrush = isSel ? Palette.TextBright : Palette.LineStrong;
+                label.Foreground = isSel ? Palette.Ink : Palette.Text;
+                label.FontWeight = isSel ? FontWeights.SemiBold : FontWeights.Normal;
+            }
         }
 
         private void LayoutScrubber()
@@ -1721,8 +1841,10 @@ internal sealed class VideoEditorWindow : Window
                 return;
 
             double dur = Math.Max(0.1, _track.DurationSeconds);
-            double trimStartX = (_track.TrimStartSeconds / dur) * w;
-            double trimEndX = (_track.TrimEndSeconds / dur) * w;
+            double trimStartSec = _previewTrimStart ?? _track.TrimStartSeconds;
+            double trimEndSec = _previewTrimEnd ?? _track.TrimEndSeconds;
+            double trimStartX = (trimStartSec / dur) * w;
+            double trimEndX = (trimEndSec / dur) * w;
             double playX = Math.Clamp((_playheadSec / dur) * w, 0, Math.Max(0, w - 2));
 
             Canvas.SetLeft(_trimLeftShade, 0);
@@ -1739,6 +1861,7 @@ internal sealed class VideoEditorWindow : Window
         private void RebuildClips()
         {
             _clipsHost.Children.Clear();
+            _clipRows.Clear();
             double w = Math.Max(200, _scrubCanvas.ActualWidth);
             double dur = Math.Max(0.1, _track.DurationSeconds);
 
@@ -1812,6 +1935,10 @@ internal sealed class VideoEditorWindow : Window
                 };
                 Canvas.SetLeft(bar, left);
                 Canvas.SetTop(bar, 1);
+                _clipRows.Add((captured.Id, bar, label));
+
+                double previewStart = captured.StartSeconds;
+                double previewEnd = captured.EndSeconds;
 
                 bar.MouseLeftButtonDown += (_, e) =>
                 {
@@ -1819,6 +1946,8 @@ internal sealed class VideoEditorWindow : Window
                     _dragClipId = captured.Id;
                     _dragOrigStart = captured.StartSeconds;
                     _dragOrigEnd = captured.EndSeconds;
+                    previewStart = _dragOrigStart;
+                    previewEnd = _dragOrigEnd;
                     _dragAnchorX = e.GetPosition(lane).X;
                     if (local.X <= 8)
                         _drag = DragMode.ClipLeft;
@@ -1827,8 +1956,8 @@ internal sealed class VideoEditorWindow : Window
                     else
                         _drag = DragMode.ClipMove;
 
-                    SelectionRequested?.Invoke(captured.Id);
                     bar.CaptureMouse();
+                    SelectionRequested?.Invoke(captured.Id);
                     e.Handled = true;
                 };
                 bar.MouseMove += (_, e) =>
@@ -1857,6 +1986,8 @@ internal sealed class VideoEditorWindow : Window
                     {
                         newEnd = Math.Clamp(_dragOrigEnd + dxSec, _dragOrigStart + TimedAnnotation.MinDurationSeconds, _track.DurationSeconds);
                     }
+                    previewStart = newStart;
+                    previewEnd = newEnd;
 
                     // Live preview position on lane
                     Canvas.SetLeft(bar, (newStart / _track.DurationSeconds) * curW);
@@ -1867,29 +1998,19 @@ internal sealed class VideoEditorWindow : Window
                 {
                     if (_drag is DragMode.ClipMove or DragMode.ClipLeft or DragMode.ClipRight && _dragClipId == captured.Id)
                     {
-                        double curW = Math.Max(100, lane.ActualWidth);
-                        double dxSec = ((e.GetPosition(lane).X - _dragAnchorX) / curW) * _track.DurationSeconds;
-                        double newStart = _dragOrigStart;
-                        double newEnd = _dragOrigEnd;
-                        if (_drag == DragMode.ClipMove)
-                        {
-                            double span = _dragOrigEnd - _dragOrigStart;
-                            newStart = Math.Clamp(_dragOrigStart + dxSec, 0, Math.Max(0, _track.DurationSeconds - span));
-                            newEnd = newStart + span;
-                        }
-                        else if (_drag == DragMode.ClipLeft)
-                        {
-                            newStart = Math.Clamp(_dragOrigStart + dxSec, 0, _dragOrigEnd - TimedAnnotation.MinDurationSeconds);
-                        }
-                        else if (_drag == DragMode.ClipRight)
-                        {
-                            newEnd = Math.Clamp(_dragOrigEnd + dxSec, _dragOrigStart + TimedAnnotation.MinDurationSeconds, _track.DurationSeconds);
-                        }
                         _drag = DragMode.None;
                         if (bar.IsMouseCaptured)
                             bar.ReleaseMouseCapture();
-                        _track.UpdateTiming(captured.Id, newStart, newEnd);
+                        _track.UpdateTiming(captured.Id, previewStart, previewEnd);
                         e.Handled = true;
+                    }
+                };
+                bar.LostMouseCapture += (_, _) =>
+                {
+                    if (_drag is DragMode.ClipMove or DragMode.ClipLeft or DragMode.ClipRight && _dragClipId == captured.Id)
+                    {
+                        _drag = DragMode.None;
+                        RebuildClips();
                     }
                 };
 
@@ -1906,11 +2027,21 @@ internal sealed class VideoEditorWindow : Window
             double trimEndX = (_track.TrimEndSeconds / Math.Max(0.1, _track.DurationSeconds)) * w;
 
             if (Math.Abs(x - trimStartX) <= 8)
+            {
                 _drag = DragMode.TrimStart;
+                _previewTrimStart = _track.TrimStartSeconds;
+                _previewTrimEnd = _track.TrimEndSeconds;
+            }
             else if (Math.Abs(x - trimEndX) <= 8)
+            {
                 _drag = DragMode.TrimEnd;
+                _previewTrimStart = _track.TrimStartSeconds;
+                _previewTrimEnd = _track.TrimEndSeconds;
+            }
             else
+            {
                 _drag = DragMode.Seek;
+            }
 
             _scrubCanvas.CaptureMouse();
             ApplyScrubDrag(x, w);
@@ -1928,22 +2059,46 @@ internal sealed class VideoEditorWindow : Window
         {
             if (_drag is DragMode.Seek or DragMode.TrimStart or DragMode.TrimEnd)
             {
-                _drag = DragMode.None;
-                if (_scrubCanvas.IsMouseCaptured)
-                    _scrubCanvas.ReleaseMouseCapture();
+                FinishScrubDrag(commit: true);
                 e.Handled = true;
             }
+        }
+
+        private void FinishScrubDrag(bool commit)
+        {
+            var mode = _drag;
+            double? start = _previewTrimStart;
+            double? end = _previewTrimEnd;
+            _drag = DragMode.None;
+            _previewTrimStart = null;
+            _previewTrimEnd = null;
+            if (_scrubCanvas.IsMouseCaptured)
+                _scrubCanvas.ReleaseMouseCapture();
+            if (commit && mode is DragMode.TrimStart or DragMode.TrimEnd && start.HasValue && end.HasValue)
+                _track.SetTrim(start.Value, end.Value);
+            else
+                LayoutScrubber();
         }
 
         private void ApplyScrubDrag(double x, double w)
         {
             double sec = Math.Clamp(x / w, 0, 1) * _track.DurationSeconds;
             if (_drag == DragMode.Seek)
+            {
                 SeekRequested?.Invoke(sec);
+            }
             else if (_drag == DragMode.TrimStart)
-                _track.SetTrim(sec, _track.TrimEndSeconds);
+            {
+                double end = _previewTrimEnd ?? _track.TrimEndSeconds;
+                _previewTrimStart = Math.Clamp(sec, 0, Math.Max(0, end - TimedAnnotation.MinDurationSeconds));
+                LayoutScrubber();
+            }
             else if (_drag == DragMode.TrimEnd)
-                _track.SetTrim(_track.TrimStartSeconds, sec);
+            {
+                double start = _previewTrimStart ?? _track.TrimStartSeconds;
+                _previewTrimEnd = Math.Clamp(sec, start + TimedAnnotation.MinDurationSeconds, _track.DurationSeconds);
+                LayoutScrubber();
+            }
         }
 
         private static Border TrimHandle(string tip) => new()

@@ -113,7 +113,7 @@ public sealed class Annotation
     {
         Id = Id,
         Kind = Kind,
-        Points = Points.Select(p => p).ToList(),
+        Points = new List<PointD>(Points),
         ColorHex = ColorHex,
         Stroke = Stroke,
         Text = Text,

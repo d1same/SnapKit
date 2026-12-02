@@ -31,7 +31,9 @@ internal static class ScrollCapture
         NativeMethods.GetCursorPos(out var savedCursor);
         PixelBuffer? first = null;
         PixelBuffer? header = null;
-        PixelBuffer? content = null;
+        PixelBuffer? firstContent = null;
+        var strips = new List<PixelBuffer>(32);
+        int contentHeight = 0;
         PixelBuffer? previous = null;
         var band = ImageStitcher.ChangeBand.Empty;
         int framesStitched = 1;
@@ -133,8 +135,14 @@ internal static class ScrollCapture
 
             first = anchor;
             header = band.Top > 0 ? first.Crop(0, 0, first.Width, band.Top) : null;
-            content = first.Crop(0, band.Top, first.Width, band.Height);
-            content = await Task.Run(() => ImageStitcher.AppendNewRows(content, second, band, match.Delta), token);
+            firstContent = first.Crop(0, band.Top, first.Width, band.Height);
+            contentHeight = firstContent.Height;
+            int firstDelta = Math.Min(match.Delta, band.Height);
+            if (firstDelta > 0)
+            {
+                strips.Add(second.Crop(0, band.Bottom - firstDelta, second.Width, firstDelta));
+                contentHeight += firstDelta;
+            }
             previous = second;
             scrolled = true;
             framesStitched = 2;
@@ -144,7 +152,7 @@ internal static class ScrollCapture
             scrollY = ClampScrollY(bounds, band, scrollY);
             NativeMethods.SetCursorPos(scrollX, scrollY);
 
-            int currentHeight = EstimateHeight(header, content, first.Height - band.Bottom);
+            int currentHeight = EstimateHeight(header, contentHeight, first.Height - band.Bottom);
             status.Report($"Scrolling…  {currentHeight:n0} px");
 
             int stalls = 0;
@@ -207,26 +215,26 @@ internal static class ScrollCapture
                 match = nextMatch;
 
                 int room = MaxHeight - currentHeight;
-                int delta = Math.Min(nextMatch.Delta, Math.Max(0, room));
+                int delta = Math.Min(Math.Min(nextMatch.Delta, band.Height), Math.Max(0, room));
                 if (delta < 2)
                     break;
 
-                var prevContent = content;
-                content = await Task.Run(() => ImageStitcher.AppendNewRows(prevContent, frame, band, delta), token);
+                strips.Add(frame.Crop(0, band.Bottom - delta, frame.Width, delta));
+                contentHeight += delta;
                 previous = frame;
                 framesStitched++;
-                currentHeight = EstimateHeight(header, content, footerHeight);
+                currentHeight = EstimateHeight(header, contentHeight, footerHeight);
                 status.Report($"Scrolling…  {currentHeight:n0} px");
             }
 
-            var finalImage = await Task.Run(() => BuildFinal(first, header, content, previous, band), token);
+            var finalImage = await Task.Run(() => BuildFinal(first, header, firstContent, strips, previous, band), CancellationToken.None);
             return new ScrollCaptureResult(finalImage, scrolled, framesStitched);
         }
         catch (OperationCanceledException)
         {
-            if (scrolled && first != null && content != null && previous != null)
+            if (scrolled && first != null && firstContent != null && previous != null)
             {
-                var partial = BuildFinal(first, header, content, previous, band);
+                var partial = await Task.Run(() => BuildFinal(first, header, firstContent, strips, previous, band), CancellationToken.None);
                 return new ScrollCaptureResult(partial, true, framesStitched);
             }
             return new ScrollCaptureResult(first, false, first != null ? 1 : 0);
@@ -240,7 +248,8 @@ internal static class ScrollCapture
     private static PixelBuffer BuildFinal(
         PixelBuffer first,
         PixelBuffer? header,
-        PixelBuffer content,
+        PixelBuffer firstContent,
+        IReadOnlyList<PixelBuffer> strips,
         PixelBuffer lastFrame,
         ImageStitcher.ChangeBand band)
     {
@@ -250,22 +259,22 @@ internal static class ScrollCapture
         PixelBuffer? footer = footerHeight > 0
             ? lastFrame.Crop(0, band.Bottom, lastFrame.Width, footerHeight)
             : null;
-        return ImageStitcher.Compose(header, content, footer);
+        return ImageStitcher.ComposeStrips(header, firstContent, strips, footer);
     }
 
-    private static int EstimateHeight(PixelBuffer? header, PixelBuffer content, int footerHeight) =>
-        (header?.Height ?? 0) + content.Height + Math.Max(0, footerHeight);
+    private static int EstimateHeight(PixelBuffer? header, int contentHeight, int footerHeight) =>
+        (header?.Height ?? 0) + contentHeight + Math.Max(0, footerHeight);
 
     private static async Task<PixelBuffer> SettledGrab(NativeMethods.Rect bounds, int ignoreRightPx, CancellationToken token)
     {
         // Wait long enough for smooth-scroll animations (Chrome/Edge/Firefox/Electron) to get underway.
         await DelayCheckingEsc(160, token);
-        var frame = ScreenGrabber.CaptureRect(bounds.Left, bounds.Top, bounds.Width, bounds.Height);
+        var frame = await Task.Run(() => ScreenGrabber.CaptureRect(bounds.Left, bounds.Top, bounds.Width, bounds.Height), token);
 
         for (int i = 0; i < 9; i++)
         {
             await DelayCheckingEsc(70, token);
-            var next = ScreenGrabber.CaptureRect(bounds.Left, bounds.Top, bounds.Width, bounds.Height);
+            var next = await Task.Run(() => ScreenGrabber.CaptureRect(bounds.Left, bounds.Top, bounds.Width, bounds.Height), token);
             if (next.Width != frame.Width || next.Height != frame.Height)
                 return next;
 
@@ -314,8 +323,9 @@ internal static class ScrollCapture
             IntPtr target = NativeMethods.WindowFromPoint(point);
             if (target == IntPtr.Zero)
                 target = hwnd;
-            IntPtr lParam = (IntPtr)(((y & 0xFFFF) << 16) | (x & 0xFFFF));
-            IntPtr wParam = (IntPtr)(((-120) & 0xFFFF) << 16);
+            // Zero-extend via uint before casting to 64-bit IntPtr (avoids 0xFFFFFFFF_xxxxxxxx sign-extension).
+            IntPtr lParam = (IntPtr)(long)(((uint)(y & 0xFFFF) << 16) | (uint)(x & 0xFFFF));
+            IntPtr wParam = unchecked((IntPtr)((long)((uint)(-120 & 0xFFFF) << 16)));
             for (int i = 0; i < count; i++)
             {
                 ThrowIfStopped(token);
@@ -449,6 +459,7 @@ internal sealed class ScrollHud : Window, IScrollStatus
 {
     private readonly TextBlock _text;
     private readonly CancellationTokenSource _cancel = new();
+    private HwndSource? _hwndSource;
 
     public ScrollHud()
     {
@@ -532,7 +543,8 @@ internal sealed class ScrollHud : Window, IScrollStatus
             NativeMethods.SetWindowLongPtr(hwnd, NativeMethods.GwlExStyle, new IntPtr(ex));
             // Exclude HUD from BitBlt screen capture so it never flickers or leaks into stitched frames.
             NativeMethods.SetWindowDisplayAffinity(hwnd, NativeMethods.WdaExcludeFromCapture);
-            HwndSource.FromHwnd(hwnd)?.AddHook(WndProc);
+            _hwndSource = HwndSource.FromHwnd(hwnd);
+            _hwndSource?.AddHook(WndProc);
         };
 
         PreviewKeyDown += (_, e) =>
@@ -546,8 +558,18 @@ internal sealed class ScrollHud : Window, IScrollStatus
 
         Closed += (_, _) =>
         {
-            if (!_cancel.IsCancellationRequested)
-                _cancel.Cancel();
+            if (_hwndSource != null)
+            {
+                _hwndSource.RemoveHook(WndProc);
+                _hwndSource = null;
+            }
+            try
+            {
+                if (!_cancel.IsCancellationRequested)
+                    _cancel.Cancel();
+            }
+            catch { }
+            _cancel.Dispose();
         };
     }
 

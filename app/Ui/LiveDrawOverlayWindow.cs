@@ -61,6 +61,11 @@ internal sealed class LiveDrawOverlayWindow : Window
         MouseLeftButtonDown += OnDown;
         MouseMove += OnMove;
         MouseLeftButtonUp += OnUp;
+        LostMouseCapture += (_, _) =>
+        {
+            if (_drawing)
+                CancelDraft();
+        };
         PreviewKeyDown += (_, e) =>
         {
             if (e.Key == Key.Escape && _drawEnabled)
@@ -316,7 +321,8 @@ internal sealed class LiveDrawOverlayWindow : Window
     private void OnFadeTick(object? sender, EventArgs e)
     {
         long now = Environment.TickCount64;
-        bool anyFading = false;
+        bool anyPendingFade = false;
+        bool anyActivelyFading = false;
         bool removed = false;
 
         for (int i = _marks.Count - 1; i >= 0; i--)
@@ -332,13 +338,16 @@ internal sealed class LiveDrawOverlayWindow : Window
             }
             else
             {
-                anyFading = true;
+                anyPendingFade = true;
+                if (age >= HoldSeconds)
+                    anyActivelyFading = true;
             }
         }
 
-        if (!anyFading)
+        if (!anyPendingFade)
             _fadeTimer.Stop();
-        _canvas.InvalidateVisual();
+        if (removed || anyActivelyFading)
+            _canvas.InvalidateVisual();
         if (removed)
             MarksChanged?.Invoke();
     }

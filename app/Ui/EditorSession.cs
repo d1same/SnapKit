@@ -1,6 +1,7 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 
 namespace SnapKit;
 
@@ -24,8 +25,13 @@ internal enum EditorTool
     Picker
 }
 
-internal sealed class EditorSession
+internal sealed class EditorSession : IDisposable
 {
+    private readonly DispatcherTimer _saveTimer;
+    private CancellationTokenSource? _autoBlurCts;
+    private bool _settingsDirty;
+    private bool _disposed;
+
     public EditorSession(ShotDocument document, RecentCapture recent, AppState state)
     {
         Document = document;
@@ -37,6 +43,24 @@ internal sealed class EditorSession
         FillMode = state.Settings.LastFillMode;
         Tool = ParseTool(state.Settings.LastTool);
         Status = HintFor(Tool);
+        _saveTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(350) };
+        _saveTimer.Tick += (_, _) => FlushStyleSave();
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+            return;
+        _disposed = true;
+        _saveTimer.Stop();
+        FlushStyleSave();
+        try
+        {
+            _autoBlurCts?.Cancel();
+            _autoBlurCts?.Dispose();
+            _autoBlurCts = null;
+        }
+        catch { /* ignore */ }
     }
 
     public ShotDocument Document { get; }
@@ -154,15 +178,21 @@ internal sealed class EditorSession
 
     public async void AutoBlurSensitive(bool useRedact = false)
     {
-        if (_autoBlurring)
+        if (_autoBlurring || _disposed)
             return;
         _autoBlurring = true;
+        _autoBlurCts?.Cancel();
+        _autoBlurCts?.Dispose();
+        var cts = new CancellationTokenSource();
+        _autoBlurCts = cts;
         Flash("Scanning for emails, IPs & tokens…");
         try
         {
             var view = Document.View;
             var underlay = Document.ComposeUnderlay();
-            var page = await OcrClient.RecognizeAsync(underlay);
+            var page = await OcrClient.RecognizeAsync(underlay, cts.Token);
+            if (_disposed || cts.IsCancellationRequested)
+                return;
             var boxes = page.Words.Select(w => w.WordBox).ToList();
             var matches = SensitiveTextDetector.Find(boxes);
             if (matches.Count == 0)
@@ -188,13 +218,20 @@ internal sealed class EditorSession
                 });
             }
 
+            if (_disposed)
+                return;
             Document.AddAnnotations(marks);
             string verb = useRedact ? "Redacted" : "Blurred";
             Flash($"{verb} {marks.Count} {(marks.Count == 1 ? "item" : "items")} (Ctrl+Z undoes)", copied: true);
         }
+        catch (OperationCanceledException)
+        {
+            // Session closed while scanning.
+        }
         catch (Exception ex)
         {
-            Flash("Auto-blur failed: " + ex.Message);
+            if (!_disposed)
+                Flash("Auto-blur failed: " + ex.Message);
         }
         finally
         {
@@ -268,13 +305,21 @@ internal sealed class EditorSession
 
     public bool Save(Window owner)
     {
-        var bitmap = Render();
-        if (!ImageFile.Save(bitmap, owner))
+        try
+        {
+            var bitmap = Render();
+            if (!ImageFile.Save(bitmap, owner))
+                return false;
+            State.Recent.Update(Recent, BitmapConvert.ToPixelBuffer(bitmap));
+            Flash("Saved");
+            Delivered?.Invoke();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Flash("Save failed: " + ex.Message);
             return false;
-        State.Recent.Update(Recent, BitmapConvert.ToPixelBuffer(bitmap));
-        Flash("Saved");
-        Delivered?.Invoke();
-        return true;
+        }
     }
 
     public bool Print(Window owner)
@@ -316,6 +361,22 @@ internal sealed class EditorSession
 
     private void PersistStyle()
     {
+        _settingsDirty = true;
+        if (_disposed)
+        {
+            FlushStyleSave();
+            return;
+        }
+        _saveTimer.Stop();
+        _saveTimer.Start();
+    }
+
+    private void FlushStyleSave()
+    {
+        _saveTimer.Stop();
+        if (!_settingsDirty)
+            return;
+        _settingsDirty = false;
         try
         {
             SettingsStore.Save(State.Settings);
