@@ -132,13 +132,15 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           INPUT_PUBLISH: ${{ inputs.publish_to_store }}
+          PAUSE_STORE_PUBLISH: ${{ vars.PAUSE_STORE_PUBLISH }}
           MSSTORE_PRODUCT_ID: ${{ secrets.MSSTORE_PRODUCT_ID }}
           MSSTORE_SELLER_ID: ${{ secrets.MSSTORE_SELLER_ID }}
           MSSTORE_TENANT_ID: ${{ secrets.MSSTORE_TENANT_ID }}
           MSSTORE_CLIENT_ID: ${{ secrets.MSSTORE_CLIENT_ID }}
           MSSTORE_CLIENT_SECRET: ${{ secrets.MSSTORE_CLIENT_SECRET }}
         run: |
-          $wantPublish = ($env:EVENT_NAME -eq "push") -or ($env:INPUT_PUBLISH -eq "true")
+          $pausedOnPush = ($env:EVENT_NAME -eq "push") -and ($env:PAUSE_STORE_PUBLISH -eq "true")
+          $wantPublish = (($env:EVENT_NAME -eq "push") -and (-not $pausedOnPush)) -or ($env:INPUT_PUBLISH -eq "true")
           $hasCreds = -not (
             [string]::IsNullOrWhiteSpace($env:MSSTORE_PRODUCT_ID) -or
             [string]::IsNullOrWhiteSpace($env:MSSTORE_SELLER_ID) -or
@@ -147,7 +149,10 @@ jobs:
             [string]::IsNullOrWhiteSpace($env:MSSTORE_CLIENT_SECRET)
           )
 
-          if (-not $wantPublish) {
+          if ($pausedOnPush) {
+            Write-Host "Store auto-publish paused via PAUSE_STORE_PUBLISH variable; MSIX artifact uploaded only."
+            "ready=false" >> $env:GITHUB_OUTPUT
+          } elseif (-not $wantPublish) {
             Write-Host "Store auto-publish disabled by workflow input; MSIX artifact uploaded only."
             "ready=false" >> $env:GITHUB_OUTPUT
           } elseif (-not $hasCreds) {

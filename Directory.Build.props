@@ -1,7 +1,7 @@
 <Project>
   <PropertyGroup>
     <BrandName>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)brand.name').Trim())</BrandName>
-    <Version>0.5.1</Version>
+    <Version>0.5.2</Version>
     <Product>$(BrandName)</Product>
     <Company>$(BrandName)</Company>
     <AssemblyTitle>$(BrandName)</AssemblyTitle>
