@@ -52,7 +52,7 @@ A bar stays at the top of the screen: the tab or folder, the window, and **Entir
 - `Enter` captures the highlighted target, or the monitor in full-screen mode.
 - `Esc` or right-click cancels.
 
-The shot stays where you took it. Drag any corner or mid-edge (`N`/`S`/`E`/`W`) handle to resize it, or drag the edge to move it, before you draw or copy. The rest of that screen is darkened, and one dashed line stays on the edge of the shot until you copy it, save it, press `Esc`, or click outside it. Turn click-away off in Settings if you want a click there to leave the shot open. `Ctrl+Alt+Shift+Esc` quits SnapKit if a window is stuck.
+The shot stays where you took it. Drag any Photoshop-style corner bracket (`NW`/`NE`/`SE`/`SW`) or mid-edge (`N`/`S`/`E`/`W`) handle to resize it with directional arrows, or move the entire selection box by dragging the **Move** grip pill, dragging the dashed border, holding `Space` + dragging (both while drawing and after), dragging empty space with the Select (`V`) tool, or nudging with the arrow keys before you draw or copy. The rest of that screen is darkened, and one dashed line stays on the edge of the shot until you copy it, save it, press `Esc`, or click outside it. Turn click-away off in Settings if you want a click there to leave the shot open. `Ctrl+Alt+Shift+Esc` quits SnapKit if a window is stuck.
 
 A selection stays on one monitor. Use **All monitors** for a combined shot.
 

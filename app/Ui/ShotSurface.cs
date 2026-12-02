@@ -27,6 +27,7 @@ internal sealed class ShotSurface : Grid
     private bool _suppress;
     private int _blurSig = int.MinValue;
     private Guid? _selected;
+    private Cursor? _frameCursor;
 
     public ShotSurface(ShotDocument document)
     {
@@ -58,10 +59,31 @@ internal sealed class ShotSurface : Grid
     public double FontSize { get; set; } = 18;
     public ShapeFillMode FillMode { get; set; } = ShapeFillMode.Outline;
     public bool IsEditingText => _editing != null;
+    public bool IsDraggingMark => _draft != null || _moving != null || _resizing != null;
     public bool HasSelection => SelectedAnnotation != null;
     public Annotation? SelectedAnnotation => _selected == null ? null : Document.Annotations.FirstOrDefault(a => a.Id == _selected.Value);
+    public Cursor? FrameCursor
+    {
+        get => _frameCursor;
+        set
+        {
+            if (_frameCursor == value)
+                return;
+            _frameCursor = value;
+            if (_frameCursor != null)
+                Cursor = _frameCursor;
+            else
+                UpdateHoverCursor(ToSource(Mouse.GetPosition(this)));
+        }
+    }
     public event Action<string>? ColorPicked;
     public event Action<Annotation?>? SelectionChanged;
+
+    public bool HasMarkAt(Point surfaceDip)
+    {
+        var point = ToSource(surfaceDip);
+        return Hit(point) != null || TryHitSelectedHandle(point, out _, out _);
+    }
 
     public void SetPixelScale(double scale)
     {
@@ -367,6 +389,12 @@ internal sealed class ShotSurface : Grid
 
     private void UpdateHoverCursor(PointD point)
     {
+        if (_frameCursor != null)
+        {
+            Cursor = _frameCursor;
+            return;
+        }
+
         if (Tool != EditorTool.Picker && Tool != EditorTool.Crop && TryHitSelectedHandle(point, out _, out var handle))
         {
             Cursor = handle switch

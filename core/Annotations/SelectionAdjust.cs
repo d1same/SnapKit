@@ -61,4 +61,30 @@ public static class SelectionAdjust
 
         return new IntRect(left, top, Math.Max(min, right - left), Math.Max(min, bottom - top));
     }
+
+    /// <summary>
+    /// Repositions an in-progress selection rectangle (e.g., while holding Space during drag)
+    /// within the monitor bounds while shifting the drag anchor by the exact clamped delta so
+    /// releasing Space resumes resizing seamlessly.
+    /// </summary>
+    public static (int StartX, int StartY, int DragX, int DragY) MoveDuringDrag(
+        int startX,
+        int startY,
+        int dragX,
+        int dragY,
+        int dragW,
+        int dragH,
+        int dx,
+        int dy,
+        int boundsWidth,
+        int boundsHeight)
+    {
+        int maxX = Math.Max(0, boundsWidth - dragW);
+        int maxY = Math.Max(0, boundsHeight - dragH);
+        int nextX = Math.Clamp(dragX + dx, 0, maxX);
+        int nextY = Math.Clamp(dragY + dy, 0, maxY);
+        int appliedDx = nextX - dragX;
+        int appliedDy = nextY - dragY;
+        return (startX + appliedDx, startY + appliedDy, nextX, nextY);
+    }
 }

@@ -8,24 +8,36 @@ namespace SnapKit;
 
 internal sealed class InPlaceEditorWindow : Window
 {
+    private static readonly SolidColorBrush AccentBlue = Palette.Freeze(0x0A, 0x84, 0xFF);
+    private static readonly SolidColorBrush BadgeBg = Palette.Freeze(0x16, 0x16, 0x16, 0xEC);
+    private static readonly SolidColorBrush MoveGripBg = Palette.Freeze(0x1C, 0x1C, 0x1C, 0xE6);
+    private static readonly SolidColorBrush MoveGripHoverBg = Palette.Freeze(0x28, 0x28, 0x28, 0xF5);
+
     private readonly EditorSession _session;
     private readonly ShotSurface _surface;
     private readonly ToolbarView _toolbar;
     private readonly Rectangle _frameInk;
     private readonly Rectangle _frame;
-    private readonly Border[] _cornerHandles;
+    private readonly Grid[] _cornerHandles;
+    private readonly Path[] _cornerStrokes;
     private readonly Border[] _edgeHandles;
+    private readonly Border _moveGrip;
+    private readonly Border _directionBadge;
+    private readonly Path _directionArrow;
     private readonly Canvas _canvas;
     private readonly MonitorInfo _monitor;
     private readonly int _originX;
     private readonly int _originY;
     private readonly Action<IntRect>? _reframe;
     private bool _discard;
+    private int _placedX = int.MinValue;
+    private int _placedY = int.MinValue;
     private int _placedW = -1;
     private int _placedH = -1;
     private double _placedToolW = -1;
     private double _placedToolH = -1;
     private SelectionEdge? _adjust;
+    private SelectionEdge? _hoveredEdge;
     private IntRect _adjustStart;
     private int _adjustScreenX;
     private int _adjustScreenY;
@@ -54,7 +66,16 @@ internal sealed class InPlaceEditorWindow : Window
         _toolbar = new ToolbarView(showFit: false);
         _frameInk = Dash(Brushes.Black, 4);
         _frame = Dash(Palette.Text, 0);
-        _cornerHandles = new[] { CornerHandle(), CornerHandle(), CornerHandle(), CornerHandle() };
+
+        _cornerHandles = new Grid[4];
+        _cornerStrokes = new Path[4];
+        for (int i = 0; i < 4; i++)
+        {
+            var (container, strokePath) = CornerBracketHandle(i);
+            _cornerHandles[i] = container;
+            _cornerStrokes[i] = strokePath;
+        }
+
         _edgeHandles = new[]
         {
             EdgeHandle(horizontal: true),  // North
@@ -62,6 +83,10 @@ internal sealed class InPlaceEditorWindow : Window
             EdgeHandle(horizontal: false), // West
             EdgeHandle(horizontal: false)  // East
         };
+
+        _moveGrip = BuildMoveGrip();
+        (_directionBadge, _directionArrow) = BuildDirectionBadge();
+
         Wire();
         _canvas = new Canvas { Background = Brushes.Transparent };
         _canvas.Children.Add(_surface);
@@ -71,6 +96,8 @@ internal sealed class InPlaceEditorWindow : Window
             _canvas.Children.Add(handle);
         foreach (var handle in _edgeHandles)
             _canvas.Children.Add(handle);
+        _canvas.Children.Add(_moveGrip);
+        _canvas.Children.Add(_directionBadge);
         _canvas.Children.Add(_toolbar);
         Content = _canvas;
         session.Document.Changed += () => Dispatcher.BeginInvoke(PlaceIfNeeded);
@@ -79,12 +106,18 @@ internal sealed class InPlaceEditorWindow : Window
             Place();
             Opacity = 1;
         };
-        PreviewKeyDown += (_, e) => EditorKeys.Handle(e, _session, _surface, Discard);
+        PreviewKeyDown += OnWindowKeyDown;
+        PreviewKeyUp += OnWindowKeyUp;
         ClickAway.Attach(this, Discard, () => _session.State.Settings.CloseOnClickAway);
         _session.Delivered += () => Dispatcher.BeginInvoke(Discard);
         PreviewMouseLeftButtonDown += OnAdjustDown;
         PreviewMouseMove += OnAdjustMove;
         PreviewMouseLeftButtonUp += (_, e) => FinishAdjust(e);
+        MouseLeave += (_, _) =>
+        {
+            if (_adjust == null)
+                UpdateHoveredEdge(null, default);
+        };
         LostMouseCapture += (_, _) =>
         {
             if (_recapture)
@@ -198,6 +231,82 @@ internal sealed class InPlaceEditorWindow : Window
         _toolbar.CloseClicked += Discard;
     }
 
+    private void OnWindowKeyDown(object sender, KeyEventArgs e)
+    {
+        // Hold Space (when not typing) to move the entire capture box with any tool active.
+        if (e.Key == Key.Space && !_surface.IsEditingText && Keyboard.FocusedElement is not TextBox)
+        {
+            if (_adjust == null)
+            {
+                var pos = Mouse.GetPosition(_canvas);
+                if (IsInsideShot(pos) && !_toolbar.IsMouseOver)
+                    UpdateHoveredEdge(SelectionEdge.Move, pos);
+            }
+            e.Handled = true;
+            return;
+        }
+
+        // Arrow keys nudge the entire selection area when no annotation is selected.
+        if (!_surface.IsEditingText
+            && !_surface.HasSelection
+            && Keyboard.FocusedElement is not TextBox
+            && (Keyboard.Modifiers == ModifierKeys.None || Keyboard.Modifiers == ModifierKeys.Shift))
+        {
+            int step = Keyboard.Modifiers == ModifierKeys.Shift ? 10 : 1;
+            (int dx, int dy) = e.Key switch
+            {
+                Key.Left => (-step, 0),
+                Key.Right => (step, 0),
+                Key.Up => (0, -step),
+                Key.Down => (0, step),
+                _ => (0, 0)
+            };
+            if (dx != 0 || dy != 0)
+            {
+                NudgeCaptureArea(dx, dy);
+                e.Handled = true;
+                return;
+            }
+        }
+
+        EditorKeys.Handle(e, _session, _surface, Discard);
+    }
+
+    private void OnWindowKeyUp(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Space && _adjust == null)
+        {
+            var pos = Mouse.GetPosition(_canvas);
+            var edge = _toolbar.IsMouseOver ? null : HitAdjust(pos);
+            UpdateHoveredEdge(edge, pos);
+        }
+    }
+
+    private void NudgeCaptureArea(int dx, int dy)
+    {
+        var current = _session.Document.View;
+        var next = SelectionAdjust.Apply(
+            current,
+            SelectionEdge.Move,
+            dx,
+            dy,
+            _session.Document.Source.Width,
+            _session.Document.Source.Height);
+        if (next.Equals(current))
+            return;
+        _session.Document.BeginEdit();
+        _session.Document.PreviewView(next);
+        _session.Document.EndEdit(changed: true);
+        _toolbar.Sync(_session);
+        Place();
+        _reframe?.Invoke(_session.Document.View);
+        _session.State.RememberLastArea(
+            _originX + _session.Document.View.X,
+            _originY + _session.Document.View.Y,
+            _session.Document.View.Width,
+            _session.Document.View.Height);
+    }
+
     private void RunOcr()
     {
         _surface.CommitEditing();
@@ -225,11 +334,13 @@ internal sealed class InPlaceEditorWindow : Window
         double maxDip = Math.Min(Math.Max(320, (_monitor.Width - 24) / scale), Math.Max(_session.Document.View.Width / scale, 960));
         _toolbar.MaxWidth = maxDip;
         _toolbar.Measure(new Size(maxDip, double.PositiveInfinity));
-        bool sizeChanged = _session.Document.View.Width != _placedW
+        bool rectChanged = _session.Document.View.X != _placedX
+            || _session.Document.View.Y != _placedY
+            || _session.Document.View.Width != _placedW
             || _session.Document.View.Height != _placedH
             || Math.Abs(_toolbar.DesiredSize.Width - _placedToolW) > 4
             || Math.Abs(_toolbar.DesiredSize.Height - _placedToolH) > 2;
-        if (sizeChanged)
+        if (rectChanged)
             Place();
     }
 
@@ -238,6 +349,8 @@ internal sealed class InPlaceEditorWindow : Window
         double scale = _monitor.Scale <= 0 ? 1 : _monitor.Scale;
         int imgW = Math.Max(1, _session.Document.View.Width);
         int imgH = Math.Max(1, _session.Document.View.Height);
+        _placedX = _session.Document.View.X;
+        _placedY = _session.Document.View.Y;
         _placedW = imgW;
         _placedH = imgH;
 
@@ -304,13 +417,13 @@ internal sealed class InPlaceEditorWindow : Window
 
     private void PlaceHandles(double left, double top, double width, double height)
     {
-        const double size = 10;
+        const double size = 18;
         var corners = new[]
         {
-            (left + 2, top + 2),
-            (left + width - size - 2, top + 2),
-            (left + width - size - 2, top + height - size - 2),
-            (left + 2, top + height - size - 2)
+            (left, top),
+            (left + width - size, top),
+            (left + width - size, top + height - size),
+            (left, top + height - size)
         };
         for (int i = 0; i < _cornerHandles.Length; i++)
         {
@@ -320,12 +433,25 @@ internal sealed class InPlaceEditorWindow : Window
         }
 
         // Mid-edge N / S / W / E resize handles (hide if shot is very narrow/short)
-        bool showNS = width >= 54;
-        bool showEW = height >= 54;
-        PlaceEdgeHandle(_edgeHandles[0], left + (width - 18) / 2, top + 2, showNS);               // North
-        PlaceEdgeHandle(_edgeHandles[1], left + (width - 18) / 2, top + height - 8, showNS);      // South
-        PlaceEdgeHandle(_edgeHandles[2], left + 2, top + (height - 18) / 2, showEW);              // West
-        PlaceEdgeHandle(_edgeHandles[3], left + width - 8, top + (height - 18) / 2, showEW);      // East
+        bool showNS = width >= 64;
+        bool showEW = height >= 64;
+        PlaceEdgeHandle(_edgeHandles[0], left + (width - 22) / 2, top + 1, showNS);               // North
+        PlaceEdgeHandle(_edgeHandles[1], left + (width - 22) / 2, top + height - 7, showNS);      // South
+        PlaceEdgeHandle(_edgeHandles[2], left + 1, top + (height - 22) / 2, showEW);              // West
+        PlaceEdgeHandle(_edgeHandles[3], left + width - 7, top + (height - 22) / 2, showEW);      // East
+
+        // Sleek "Move" grip pill near top-left (away from NW bracket and centered N edge handle)
+        bool showMoveGrip = width >= 116 && height >= 54;
+        _moveGrip.Visibility = showMoveGrip ? Visibility.Visible : Visibility.Collapsed;
+        if (showMoveGrip)
+        {
+            Canvas.SetLeft(_moveGrip, left + 22);
+            Canvas.SetTop(_moveGrip, top + 10);
+            Panel.SetZIndex(_moveGrip, 7);
+        }
+
+        if (_hoveredEdge != null)
+            PositionDirectionBadge(_hoveredEdge.Value, left, top, width, height);
     }
 
     private static void PlaceEdgeHandle(Border handle, double x, double y, bool visible)
@@ -336,38 +462,271 @@ internal sealed class InPlaceEditorWindow : Window
         Panel.SetZIndex(handle, 6);
     }
 
-    private static Border CornerHandle() => new()
+    /// <summary>
+    /// Crisp Photoshop-style L-bracket corner handle (0=NW, 1=NE, 2=SE, 3=SW) with dark halo + bright stroke.
+    /// </summary>
+    private static (Grid Container, Path Stroke) CornerBracketHandle(int cornerIndex)
     {
-        Width = 10,
-        Height = 10,
-        CornerRadius = new CornerRadius(2.5),
-        Background = Palette.Text,
+        Geometry geom = Geometry.Parse(cornerIndex switch
+        {
+            0 => "M 2,14 L 2,2 L 14,2",    // NW ┌
+            1 => "M 4,2 L 16,2 L 16,14",   // NE ┐
+            2 => "M 16,4 L 16,16 L 4,16",  // SE ┘
+            _ => "M 2,4 L 2,16 L 14,16"    // SW └
+        });
+        geom.Freeze();
+
+        var halo = new Path
+        {
+            Data = geom,
+            Stroke = Palette.Freeze(0, 0, 0, 0xD0),
+            StrokeThickness = 5.4,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+            StrokeLineJoin = PenLineJoin.Round,
+            IsHitTestVisible = false
+        };
+        var stroke = new Path
+        {
+            Data = geom,
+            Stroke = Palette.TextBright,
+            StrokeThickness = 3.0,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+            StrokeLineJoin = PenLineJoin.Round,
+            IsHitTestVisible = false
+        };
+
+        var grid = new Grid
+        {
+            Width = 18,
+            Height = 18,
+            IsHitTestVisible = false,
+            SnapsToDevicePixels = true,
+            Children = { halo, stroke }
+        };
+        return (grid, stroke);
+    }
+
+    private static Border EdgeHandle(bool horizontal) => new()
+    {
+        Width = horizontal ? 22 : 6,
+        Height = horizontal ? 6 : 22,
+        CornerRadius = new CornerRadius(3),
+        Background = Palette.TextBright,
         BorderBrush = Palette.Ink,
-        BorderThickness = new Thickness(1.2),
+        BorderThickness = new Thickness(1.1),
         IsHitTestVisible = false,
         SnapsToDevicePixels = true
     };
 
-    private static Border EdgeHandle(bool horizontal) => new()
+    private static Border BuildMoveGrip()
     {
-        Width = horizontal ? 18 : 6,
-        Height = horizontal ? 6 : 18,
-        CornerRadius = new CornerRadius(3),
-        Background = Palette.Text,
-        BorderBrush = Palette.Ink,
-        BorderThickness = new Thickness(1),
-        IsHitTestVisible = false,
-        SnapsToDevicePixels = true
+        var iconGeom = Geometry.Parse("M 6,1 L 6,11 M 1,6 L 11,6 M 4,3 L 6,1 L 8,3 M 4,9 L 6,11 L 8,9 M 3,4 L 1,6 L 3,8 M 9,4 L 11,6 L 9,8");
+        iconGeom.Freeze();
+        var icon = new Path
+        {
+            Data = iconGeom,
+            Width = 12,
+            Height = 12,
+            Stroke = Palette.Text,
+            StrokeThickness = 1.4,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+            StrokeLineJoin = PenLineJoin.Round,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var label = new TextBlock
+        {
+            Text = "Move",
+            Foreground = Palette.Text,
+            FontFamily = Palette.Font,
+            FontSize = 11,
+            FontWeight = FontWeights.SemiBold,
+            Margin = new Thickness(5, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        return new Border
+        {
+            Background = MoveGripBg,
+            BorderBrush = Palette.Freeze(255, 255, 255, 0x38),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(9),
+            Padding = new Thickness(8, 3, 9, 3),
+            Cursor = Cursors.SizeAll,
+            ToolTip = "Drag to move the entire capture box (or hold Space + drag)",
+            SnapsToDevicePixels = true,
+            Child = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Children = { icon, label }
+            }
+        };
+    }
+
+    private static (Border Badge, Path Arrow) BuildDirectionBadge()
+    {
+        var arrow = new Path
+        {
+            Width = 14,
+            Height = 14,
+            Stroke = Palette.TextBright,
+            StrokeThickness = 1.7,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+            StrokeLineJoin = PenLineJoin.Round,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            IsHitTestVisible = false
+        };
+        var badge = new Border
+        {
+            Width = 24,
+            Height = 24,
+            CornerRadius = new CornerRadius(12),
+            Background = BadgeBg,
+            BorderBrush = AccentBlue,
+            BorderThickness = new Thickness(1.4),
+            Visibility = Visibility.Collapsed,
+            IsHitTestVisible = false,
+            SnapsToDevicePixels = true,
+            Child = arrow
+        };
+        Panel.SetZIndex(badge, 7);
+        return (badge, arrow);
+    }
+
+    private static Geometry ArrowGeometryFor(SelectionEdge edge) => edge switch
+    {
+        // Diagonal ↖↘ double-headed arrow
+        SelectionEdge.NorthWest or SelectionEdge.SouthEast =>
+            Geometry.Parse("M 3,3 L 11,11 M 3,7.5 L 3,3 L 7.5,3 M 6.5,11 L 11,11 L 11,6.5"),
+        // Diagonal ↗↙ double-headed arrow
+        SelectionEdge.NorthEast or SelectionEdge.SouthWest =>
+            Geometry.Parse("M 11,3 L 3,11 M 6.5,3 L 11,3 L 11,7.5 M 3,6.5 L 3,11 L 7.5,11"),
+        // Vertical ↕ double-headed arrow
+        SelectionEdge.North or SelectionEdge.South =>
+            Geometry.Parse("M 7,2 L 7,12 M 4,5 L 7,2 L 10,5 M 4,9 L 7,12 L 10,9"),
+        // Horizontal ↔ double-headed arrow
+        SelectionEdge.East or SelectionEdge.West =>
+            Geometry.Parse("M 2,7 L 12,7 M 5,4 L 2,7 L 5,10 M 9,4 L 12,7 L 9,10"),
+        // 4-way ✥ move arrows
+        _ =>
+            Geometry.Parse("M 7,1.5 L 7,12.5 M 1.5,7 L 12.5,7 M 4.8,3.6 L 7,1.5 L 9.2,3.6 M 4.8,10.4 L 7,12.5 L 9.2,10.4 M 3.6,4.8 L 1.5,7 L 3.6,9.2 M 10.4,4.8 L 12.5,7 L 10.4,9.2")
     };
+
+    private void UpdateHoveredEdge(SelectionEdge? edge, Point dip)
+    {
+        if (_hoveredEdge != edge)
+        {
+            _hoveredEdge = edge;
+            for (int i = 0; i < _cornerStrokes.Length; i++)
+            {
+                bool active = (i == 0 && edge == SelectionEdge.NorthWest)
+                    || (i == 1 && edge == SelectionEdge.NorthEast)
+                    || (i == 2 && edge == SelectionEdge.SouthEast)
+                    || (i == 3 && edge == SelectionEdge.SouthWest);
+                _cornerStrokes[i].Stroke = active ? AccentBlue : Palette.TextBright;
+                _cornerStrokes[i].StrokeThickness = active ? 3.5 : 3.0;
+            }
+            for (int i = 0; i < _edgeHandles.Length; i++)
+            {
+                bool active = (i == 0 && edge == SelectionEdge.North)
+                    || (i == 1 && edge == SelectionEdge.South)
+                    || (i == 2 && edge == SelectionEdge.West)
+                    || (i == 3 && edge == SelectionEdge.East);
+                _edgeHandles[i].Background = active ? AccentBlue : Palette.TextBright;
+                _edgeHandles[i].BorderBrush = active ? Palette.TextBright : Palette.Ink;
+            }
+
+            bool moveActive = edge == SelectionEdge.Move;
+            _moveGrip.Background = moveActive ? MoveGripHoverBg : MoveGripBg;
+            _moveGrip.BorderBrush = moveActive ? AccentBlue : Palette.Freeze(255, 255, 255, 0x38);
+        }
+
+        var cursor = CursorFor(edge);
+        Cursor = cursor;
+        _surface.FrameCursor = cursor;
+
+        // Show Photoshop-style directional arrow badge on hovered/dragged corner or mid-edge handle
+        if (edge is SelectionEdge.NorthWest or SelectionEdge.NorthEast or SelectionEdge.SouthEast or SelectionEdge.SouthWest
+            or SelectionEdge.North or SelectionEdge.South or SelectionEdge.West or SelectionEdge.East)
+        {
+            double scale = _monitor.Scale <= 0 ? 1 : _monitor.Scale;
+            double left = Canvas.GetLeft(_surface);
+            double top = Canvas.GetTop(_surface);
+            if (!double.IsNaN(left) && !double.IsNaN(top))
+            {
+                double width = _session.Document.View.Width / scale;
+                double height = _session.Document.View.Height / scale;
+                _directionArrow.Data = ArrowGeometryFor(edge.Value);
+                PositionDirectionBadge(edge.Value, left, top, width, height);
+                _directionBadge.Visibility = Visibility.Visible;
+                return;
+            }
+        }
+
+        _directionBadge.Visibility = Visibility.Collapsed;
+    }
+
+    private void PositionDirectionBadge(SelectionEdge edge, double left, double top, double width, double height)
+    {
+        const double badge = 24;
+        const double inset = 14;
+        double bx, by;
+        switch (edge)
+        {
+            case SelectionEdge.NorthWest:
+                bx = left + inset;
+                by = top + inset;
+                break;
+            case SelectionEdge.NorthEast:
+                bx = left + width - inset - badge;
+                by = top + inset;
+                break;
+            case SelectionEdge.SouthEast:
+                bx = left + width - inset - badge;
+                by = top + height - inset - badge;
+                break;
+            case SelectionEdge.SouthWest:
+                bx = left + inset;
+                by = top + height - inset - badge;
+                break;
+            case SelectionEdge.North:
+                bx = left + (width - badge) / 2;
+                by = top + 12;
+                break;
+            case SelectionEdge.South:
+                bx = left + (width - badge) / 2;
+                by = top + height - 12 - badge;
+                break;
+            case SelectionEdge.West:
+                bx = left + 12;
+                by = top + (height - badge) / 2;
+                break;
+            case SelectionEdge.East:
+                bx = left + width - 12 - badge;
+                by = top + (height - badge) / 2;
+                break;
+            default:
+                return;
+        }
+        bx = Math.Clamp(bx, left + 2, Math.Max(left + 2, left + width - badge - 2));
+        by = Math.Clamp(by, top + 2, Math.Max(top + 2, top + height - badge - 2));
+        Canvas.SetLeft(_directionBadge, bx);
+        Canvas.SetTop(_directionBadge, by);
+    }
 
     private void OnAdjustDown(object sender, MouseButtonEventArgs e)
     {
         if (e.ChangedButton != MouseButton.Left || _adjust != null || _toolbar.IsMouseOver)
             return;
-        var edge = HitAdjust(e.GetPosition(_canvas));
+        var pos = e.GetPosition(_canvas);
+        var edge = HitAdjust(pos);
         if (edge == null)
             return;
         e.Handled = true;
+        _surface.CommitEditing();
         _adjust = edge;
         _adjustStart = _session.Document.View;
         NativeMethods.GetCursorPos(out var point);
@@ -375,6 +734,7 @@ internal sealed class InPlaceEditorWindow : Window
         _adjustScreenY = point.Y;
         _adjusting = true;
         _session.Document.BeginEdit();
+        UpdateHoveredEdge(edge, pos);
         Mouse.OverrideCursor = CursorFor(edge);
         CaptureMouse();
     }
@@ -383,7 +743,11 @@ internal sealed class InPlaceEditorWindow : Window
     {
         if (_adjust == null)
         {
-            Cursor = _toolbar.IsMouseOver ? null : CursorFor(HitAdjust(e.GetPosition(_canvas)));
+            if (_surface.IsDraggingMark)
+                return;
+            var pos = e.GetPosition(_canvas);
+            var edge = _toolbar.IsMouseOver ? null : HitAdjust(pos);
+            UpdateHoveredEdge(edge, pos);
             return;
         }
         if (e.LeftButton != MouseButtonState.Pressed)
@@ -398,6 +762,7 @@ internal sealed class InPlaceEditorWindow : Window
             _session.Document.Source.Height);
         _session.Document.PreviewView(next);
         _toolbar.Sync(_session);
+        Place();
         _reframe?.Invoke(_session.Document.View);
     }
 
@@ -411,14 +776,32 @@ internal sealed class InPlaceEditorWindow : Window
         _adjust = null;
         _adjusting = false;
         Mouse.OverrideCursor = null;
-        Cursor = null;
         if (IsMouseCaptured)
             ReleaseMouseCapture();
         _session.Document.EndEdit(changed);
         if (changed)
             _session.State.RememberLastArea(_originX + _session.Document.View.X, _originY + _session.Document.View.Y, _session.Document.View.Width, _session.Document.View.Height);
         _reframe?.Invoke(_session.Document.View);
+
+        var pos = Mouse.GetPosition(_canvas);
+        var edge = _toolbar.IsMouseOver ? null : HitAdjust(pos);
+        UpdateHoveredEdge(edge, pos);
     }
+
+    private bool IsInsideShot(Point dip)
+    {
+        double scale = _monitor.Scale <= 0 ? 1 : _monitor.Scale;
+        double left = Canvas.GetLeft(_surface);
+        double top = Canvas.GetTop(_surface);
+        if (double.IsNaN(left) || double.IsNaN(top))
+            return false;
+        double width = _session.Document.View.Width / scale;
+        double height = _session.Document.View.Height / scale;
+        return dip.X >= left && dip.Y >= top && dip.X <= left + width && dip.Y <= top + height;
+    }
+
+    private bool IsSpaceMoveHeld() =>
+        Keyboard.IsKeyDown(Key.Space) && !_surface.IsEditingText && Keyboard.FocusedElement is not TextBox;
 
     private SelectionEdge? HitAdjust(Point dip)
     {
@@ -434,9 +817,26 @@ internal sealed class InPlaceEditorWindow : Window
         if (x < -8 || y < -8 || x > width + 8 || y > height + 8)
             return null;
 
-        const double corner = 16;
+        // Visible "Move" grip pill
+        if (_moveGrip.Visibility == Visibility.Visible && _moveGrip.ActualWidth > 0)
+        {
+            double gx = Canvas.GetLeft(_moveGrip);
+            double gy = Canvas.GetTop(_moveGrip);
+            if (!double.IsNaN(gx) && !double.IsNaN(gy)
+                && dip.X >= gx - 2 && dip.X <= gx + _moveGrip.ActualWidth + 2
+                && dip.Y >= gy - 2 && dip.Y <= gy + _moveGrip.ActualHeight + 2)
+            {
+                return SelectionEdge.Move;
+            }
+        }
+
+        // Photoshop-style Space+drag anywhere inside the shot moves the entire selection box
+        if (IsSpaceMoveHeld() && x >= 0 && y >= 0 && x <= width && y <= height)
+            return SelectionEdge.Move;
+
+        const double corner = 18;
         const double edge = 12;
-        const double midHalf = 16;
+        const double midHalf = 22;
 
         bool nearLeft = x <= corner;
         bool nearRight = x >= width - corner;
@@ -454,14 +854,14 @@ internal sealed class InPlaceEditorWindow : Window
 
         double midX = width / 2;
         double midY = height / 2;
-        if (width >= 54 && Math.Abs(x - midX) <= midHalf)
+        if (width >= 64 && Math.Abs(x - midX) <= midHalf)
         {
             if (y <= edge)
                 return SelectionEdge.North;
             if (y >= height - edge)
                 return SelectionEdge.South;
         }
-        if (height >= 54 && Math.Abs(y - midY) <= midHalf)
+        if (height >= 64 && Math.Abs(y - midY) <= midHalf)
         {
             if (x <= edge)
                 return SelectionEdge.West;
@@ -471,6 +871,11 @@ internal sealed class InPlaceEditorWindow : Window
 
         if (x <= edge || y <= edge || x >= width - edge || y >= height - edge)
             return SelectionEdge.Move;
+
+        // In Select tool (V), dragging empty background (not an annotation) moves the whole selection box
+        if (_session.Tool == EditorTool.Select && !_surface.IsEditingText && !_surface.HasMarkAt(new Point(x, y)))
+            return SelectionEdge.Move;
+
         return null;
     }
 

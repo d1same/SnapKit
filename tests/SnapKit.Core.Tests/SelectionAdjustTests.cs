@@ -51,4 +51,24 @@ public class SelectionAdjustTests
         Assert.Equal(new IntRect(44, 20, SelectionAdjust.MinSize, 40), SelectionAdjust.Apply(start, SelectionEdge.West, 100, 0, 200, 200));
         Assert.Equal(new IntRect(20, 20, 80, 40), SelectionAdjust.Apply(start, SelectionEdge.East, 500, 0, 100, 100));
     }
+
+    [Fact]
+    public void Move_during_drag_shifts_box_and_anchor_within_bounds()
+    {
+        // Normal unobstructed shift
+        var (sx, sy, dx, dy) = SelectionAdjust.MoveDuringDrag(
+            startX: 10, startY: 20,
+            dragX: 10, dragY: 20, dragW: 50, dragH: 40,
+            dx: 15, dy: -5,
+            boundsWidth: 200, boundsHeight: 150);
+        Assert.Equal((25, 15, 25, 15), (sx, sy, dx, dy));
+
+        // Clamped against right/top edges — anchor only moves by the clamped delta
+        var clamped = SelectionAdjust.MoveDuringDrag(
+            startX: 100, startY: 20,
+            dragX: 100, dragY: 20, dragW: 80, dragH: 40,
+            dx: 60, dy: -50,
+            boundsWidth: 200, boundsHeight: 150);
+        Assert.Equal((120, 0, 120, 0), clamped);
+    }
 }

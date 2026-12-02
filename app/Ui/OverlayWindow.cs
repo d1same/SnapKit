@@ -171,6 +171,9 @@ internal sealed class OverlayWindow : Window
     private bool _frozen;
     private bool _closing;
     private bool _dragMoved;
+    private bool _spaceMoving;
+    private int _spacePrevX;
+    private int _spacePrevY;
     private int _dragX;
     private int _dragY;
     private int _dragW;
@@ -319,6 +322,7 @@ internal sealed class OverlayWindow : Window
         PreviewMouseWheel += OnWheel;
         MouseRightButtonDown += (_, _) => _session.Dismiss();
         PreviewKeyDown += OnKey;
+        PreviewKeyUp += OnKeyUp;
         SizeChanged += (_, _) => Redraw();
         SourceInitialized += (_, _) =>
         {
@@ -460,6 +464,21 @@ internal sealed class OverlayWindow : Window
         }
         if (_frozen)
             return;
+        if (e.Key == Key.Space && _dragging)
+        {
+            if (_dragMoved && !_spaceMoving)
+            {
+                var (x, y) = CursorLocal();
+                _spaceMoving = true;
+                _spacePrevX = x;
+                _spacePrevY = y;
+                Cursor = Cursors.SizeAll;
+                _loupe.Visibility = Visibility.Collapsed;
+                ShowRect(_dragX, _dragY, _dragW, _dragH, "Moving area");
+            }
+            e.Handled = true;
+            return;
+        }
         if (e.Key == Key.Space && _session.Purpose is OverlayPurpose.Edit or OverlayPurpose.RecordVideo or OverlayPurpose.RecordGif)
         {
             var next = _session.Mode switch
@@ -489,6 +508,22 @@ internal sealed class OverlayWindow : Window
         else if (_session.Mode == OverlayMode.Area && e.Key == Key.F)
         {
             LockKind("Entire screen");
+            e.Handled = true;
+        }
+    }
+
+    private void OnKeyUp(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Space && _spaceMoving)
+        {
+            _spaceMoving = false;
+            if (_dragging && _dragMoved)
+            {
+                Cursor = Cursors.Cross;
+                var (x, y) = CursorLocal();
+                ShowRect(_dragX, _dragY, _dragW, _dragH, "Hold Space to move");
+                UpdateLoupe(x, y);
+            }
             e.Handled = true;
         }
     }
@@ -551,6 +586,31 @@ internal sealed class OverlayWindow : Window
         if (_session.Mode == OverlayMode.Area && _dragging)
         {
             var (x, y) = CursorLocal();
+            if (_dragMoved && Keyboard.IsKeyDown(Key.Space))
+            {
+                if (!_spaceMoving)
+                {
+                    _spaceMoving = true;
+                    _spacePrevX = x;
+                    _spacePrevY = y;
+                    Cursor = Cursors.SizeAll;
+                    _loupe.Visibility = Visibility.Collapsed;
+                }
+                int dx = x - _spacePrevX;
+                int dy = y - _spacePrevY;
+                _spacePrevX = x;
+                _spacePrevY = y;
+                (_startX, _startY, _dragX, _dragY) = SelectionAdjust.MoveDuringDrag(
+                    _startX, _startY, _dragX, _dragY, _dragW, _dragH, dx, dy,
+                    Shot.Pixels.Width, Shot.Pixels.Height);
+                ShowRect(_dragX, _dragY, _dragW, _dragH, "Moving area");
+                return;
+            }
+            if (_spaceMoving)
+            {
+                _spaceMoving = false;
+                Cursor = Cursors.Cross;
+            }
             int w = Math.Abs(x - _startX);
             int h = Math.Abs(y - _startY);
             if (w > 10 || h > 10)
@@ -563,7 +623,7 @@ internal sealed class OverlayWindow : Window
                 _dragY = Math.Min(_startY, y);
                 _dragW = Math.Max(1, w);
                 _dragH = Math.Max(1, h);
-                ShowRect(_dragX, _dragY, _dragW, _dragH, null);
+                ShowRect(_dragX, _dragY, _dragW, _dragH, "Hold Space to move");
                 UpdateLoupe(x, y);
             }
             return;
@@ -598,6 +658,8 @@ internal sealed class OverlayWindow : Window
         if (!_dragging)
             return;
         _dragging = false;
+        _spaceMoving = false;
+        Cursor = _session.Mode == OverlayMode.Area ? Cursors.Cross : Cursors.Hand;
         if (IsMouseCaptured)
             ReleaseMouseCapture();
         _loupe.Visibility = Visibility.Collapsed;
