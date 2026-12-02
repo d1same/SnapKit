@@ -6,10 +6,9 @@ namespace SnapKit;
 
 internal sealed class TrayHost : IDisposable
 {
-    private static readonly Font MenuFont = new("Segoe UI", 9.5f, FontStyle.Regular);
-    private static readonly Font MenuFontBold = new("Segoe UI", 9.5f, FontStyle.Bold);
-    private static readonly Font HeaderFont = new("Segoe UI", 7.8f, FontStyle.Bold);
-    private const string SectionHeaderTag = "SECTION_HEADER";
+    private static readonly Font MenuFont = new("Segoe UI", 9.25f, FontStyle.Regular);
+    private static readonly Font MenuFontBold = new("Segoe UI", 9.25f, FontStyle.Bold);
+    private static readonly Font ShortcutFont = new("Segoe UI", 8.0f, FontStyle.Regular);
 
     private readonly AppState _state;
     private readonly NotifyIcon _icon;
@@ -35,11 +34,10 @@ internal sealed class TrayHost : IDisposable
         _menu = CreatePopupMenu();
         _menu.Opening += (_, _) => RebuildDynamicItems();
 
-        // ── CAPTURE ────────────────────────────────────────────────────────────
-        _menu.Items.Add(SectionHeader("CAPTURE"));
+        // Capture
         _areaItem = Add("Capture area", () => state.Coordinator.Start(CaptureAction.Area));
         _areaItem.Font = MenuFontBold;
-        _ocrItem = Add("Capture text / table (OCR)", () => state.Coordinator.Start(CaptureAction.Ocr));
+        _ocrItem = Add("Capture text (OCR)", () => state.Coordinator.Start(CaptureAction.Ocr));
 
         var moreCaptures = SubmenuItem("More captures");
         _windowItem = Item("Window", () => state.Coordinator.Start(CaptureAction.Window));
@@ -62,23 +60,21 @@ internal sealed class TrayHost : IDisposable
         moreCaptures.DropDownItems.Add(delayed);
         _menu.Items.Add(moreCaptures);
 
-        // ── TUTORIALS & RECORDING ──────────────────────────────────────────────
+        // Record & Guides
         _menu.Items.Add(new ToolStripSeparator());
-        _menu.Items.Add(SectionHeader("TUTORIALS & RECORDING"));
         _recordVideoItem = Add("Record video (MP4)", () => state.Coordinator.Start(CaptureAction.RecordVideo));
         _recordGifItem = Add("Record GIF", () => state.Coordinator.Start(CaptureAction.RecordGif));
         Add("Step-by-step guide…", () => RunOnWpf(() => StepGuideRecorder.Launch(_state)));
 
-        // ── TOOLS ──────────────────────────────────────────────────────────────
+        // Recent & Combine
         _menu.Items.Add(new ToolStripSeparator());
-        _menu.Items.Add(SectionHeader("TOOLS"));
-        _combineItem = Add("Combine recent shots…", () => RunOnWpf(() => CombineShotsWindow.Launch(_state)));
+        _combineItem = Add("Combine shots…", () => RunOnWpf(() => CombineShotsWindow.Launch(_state)));
         _recent = SubmenuItem("Recent captures");
         _menu.Items.Add(_recent);
 
-        // ── APP ────────────────────────────────────────────────────────────────
+        // App
         _menu.Items.Add(new ToolStripSeparator());
-        Add("Settings & Shortcuts", ShowSettings);
+        Add("Settings", ShowSettings);
         _updateItem = Item("Check for updates…", OnUpdateClicked);
         if (!PackagedRuntime.IsPackaged)
             _menu.Items.Add(_updateItem);
@@ -138,10 +134,7 @@ internal sealed class TrayHost : IDisposable
         dropDown.ForeColor = MenuTheme.TextPrimary;
         foreach (ToolStripItem item in dropDown.Items)
         {
-            if (Equals(item.Tag, SectionHeaderTag))
-                item.ForeColor = MenuTheme.TextHeader;
-            else
-                item.ForeColor = MenuTheme.TextPrimary;
+            item.ForeColor = MenuTheme.TextPrimary;
             if (item is ToolStripMenuItem mi && mi.HasDropDownItems)
                 ApplyMenuTheme(mi.DropDown);
         }
@@ -289,7 +282,8 @@ internal sealed class TrayHost : IDisposable
 
         int count = _state.Recent.Items.Count;
         _recent.Text = count > 0 ? $"Recent captures ({count})" : "Recent captures";
-        _combineItem.Text = count >= 2 ? "Combine recent shots…" : "Combine recent shots… (need 2+)";
+        _combineItem.Text = "Combine shots…";
+        _combineItem.Enabled = count >= 2;
 
         for (int i = _recent.DropDownItems.Count - 1; i >= 0; i--)
         {
@@ -328,20 +322,11 @@ internal sealed class TrayHost : IDisposable
             Font = MenuFont,
             BackColor = MenuTheme.Surface,
             ForeColor = MenuTheme.TextPrimary,
-            Padding = new Padding(5, 6, 5, 6)
+            Padding = new Padding(5, 5, 5, 5)
         };
         AttachRoundedChrome(menu);
         return menu;
     }
-
-    private static ToolStripMenuItem SectionHeader(string title) => new(title)
-    {
-        Enabled = false,
-        Tag = SectionHeaderTag,
-        Font = HeaderFont,
-        ForeColor = MenuTheme.TextHeader,
-        Padding = new Padding(4, 4, 6, 2)
-    };
 
     private static ToolStripMenuItem SubmenuItem(string text)
     {
@@ -349,13 +334,13 @@ internal sealed class TrayHost : IDisposable
         {
             ForeColor = MenuTheme.TextPrimary,
             Font = MenuFont,
-            Padding = new Padding(4, 5, 6, 5)
+            Padding = new Padding(5, 4, 6, 4)
         };
         item.DropDown.Renderer = new DarkMenuRenderer();
         item.DropDown.BackColor = MenuTheme.Surface;
         item.DropDown.ForeColor = MenuTheme.TextPrimary;
         item.DropDown.Font = MenuFont;
-        item.DropDown.Padding = new Padding(5, 6, 5, 6);
+        item.DropDown.Padding = new Padding(5, 5, 5, 5);
         if (item.DropDown is ToolStripDropDownMenu dropMenu)
             dropMenu.ShowImageMargin = false;
         AttachRoundedChrome(item.DropDown);
@@ -387,7 +372,7 @@ internal sealed class TrayHost : IDisposable
         {
             ForeColor = MenuTheme.TextPrimary,
             Font = MenuFont,
-            Padding = new Padding(4, 5, 6, 5),
+            Padding = new Padding(5, 4, 6, 4),
             Enabled = !withDisabled
         };
         item.Click += (_, _) => action();
@@ -396,15 +381,15 @@ internal sealed class TrayHost : IDisposable
 
     private static class MenuTheme
     {
-        public static Color Surface => Palette.IsLight ? Color.FromArgb(245, 247, 250) : Color.FromArgb(31, 32, 36);
-        public static Color BorderColor => Palette.IsLight ? Color.FromArgb(190, 200, 214) : Color.FromArgb(52, 55, 62);
-        public static Color HoverFill => Palette.IsLight ? Color.FromArgb(224, 231, 240) : Color.FromArgb(51, 54, 60);
-        public static Color HoverBorder => Palette.IsLight ? Color.FromArgb(198, 208, 222) : Color.FromArgb(72, 77, 86);
-        public static Color PressedFill => Palette.IsLight ? Color.FromArgb(210, 219, 230) : Color.FromArgb(61, 65, 72);
+        public static Color Surface => Palette.IsLight ? Color.FromArgb(247, 249, 252) : Color.FromArgb(31, 32, 36);
+        public static Color BorderColor => Palette.IsLight ? Color.FromArgb(196, 206, 218) : Color.FromArgb(52, 55, 62);
+        public static Color SeparatorColor => Palette.IsLight ? Color.FromArgb(216, 223, 232) : Color.FromArgb(48, 51, 58);
+        public static Color HoverFill => Palette.IsLight ? Color.FromArgb(228, 234, 242) : Color.FromArgb(51, 54, 60);
+        public static Color HoverBorder => Palette.IsLight ? Color.FromArgb(204, 214, 226) : Color.FromArgb(72, 77, 86);
+        public static Color PressedFill => Palette.IsLight ? Color.FromArgb(214, 222, 232) : Color.FromArgb(61, 65, 72);
         public static Color TextPrimary => Palette.IsLight ? Color.FromArgb(17, 24, 39) : Color.FromArgb(242, 243, 245);
-        public static Color TextMuted => Palette.IsLight ? Color.FromArgb(75, 85, 99) : Color.FromArgb(148, 153, 163);
-        public static Color TextHeader => Palette.IsLight ? Color.FromArgb(100, 116, 139) : Color.FromArgb(116, 121, 132);
-        public static Color TextDisabled => Palette.IsLight ? Color.FromArgb(148, 163, 184) : Color.FromArgb(102, 106, 114);
+        public static Color TextShortcut => Palette.IsLight ? Color.FromArgb(107, 114, 128) : Color.FromArgb(128, 134, 146);
+        public static Color TextDisabled => Palette.IsLight ? Color.FromArgb(156, 163, 175) : Color.FromArgb(100, 104, 112);
     }
 
     private sealed class DarkMenuRenderer : ToolStripProfessionalRenderer
@@ -446,8 +431,8 @@ internal sealed class TrayHost : IDisposable
         protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
         {
             int y = e.Item.Height / 2;
-            using var pen = new Pen(MenuTheme.BorderColor, 1);
-            e.Graphics.DrawLine(pen, 8, y, e.Item.Width - 8, y);
+            using var pen = new Pen(MenuTheme.SeparatorColor, 1);
+            e.Graphics.DrawLine(pen, 10, y, e.Item.Width - 10, y);
         }
 
         protected override void OnRenderArrow(ToolStripArrowRenderEventArgs e)
@@ -455,10 +440,10 @@ internal sealed class TrayHost : IDisposable
             var g = e.Graphics;
             var prev = g.SmoothingMode;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            Color color = e.Item is { Enabled: false } ? MenuTheme.TextDisabled : MenuTheme.TextPrimary;
+            Color color = e.Item is { Enabled: false } ? MenuTheme.TextDisabled : MenuTheme.TextShortcut;
             int cx = e.ArrowRectangle.Left + e.ArrowRectangle.Width / 2;
             int cy = e.ArrowRectangle.Top + e.ArrowRectangle.Height / 2;
-            using var pen = new Pen(color, 1.5f)
+            using var pen = new Pen(color, 1.4f)
             {
                 StartCap = LineCap.Round,
                 EndCap = LineCap.Round,
@@ -466,28 +451,32 @@ internal sealed class TrayHost : IDisposable
             };
             g.DrawLines(pen, new[]
             {
-                new PointF(cx - 2.2f, cy - 3.6f),
-                new PointF(cx + 1.8f, cy),
-                new PointF(cx - 2.2f, cy + 3.6f)
+                new PointF(cx - 2.0f, cy - 3.4f),
+                new PointF(cx + 1.6f, cy),
+                new PointF(cx - 2.0f, cy + 3.4f)
             });
             g.SmoothingMode = prev;
         }
 
         protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
         {
-            bool isHeader = Equals(e.Item.Tag, SectionHeaderTag);
             bool isShortcut = e.Item is ToolStripMenuItem mi
                 && !string.IsNullOrEmpty(mi.ShortcutKeyDisplayString)
                 && string.Equals(e.Text, mi.ShortcutKeyDisplayString, StringComparison.Ordinal);
 
-            if (isHeader)
-                e.TextColor = MenuTheme.TextHeader;
+            if (isShortcut)
+            {
+                e.TextFont = ShortcutFont;
+                e.TextColor = e.Item.Enabled ? MenuTheme.TextShortcut : MenuTheme.TextDisabled;
+            }
             else if (!e.Item.Enabled)
+            {
                 e.TextColor = MenuTheme.TextDisabled;
-            else if (isShortcut)
-                e.TextColor = MenuTheme.TextMuted;
+            }
             else
+            {
                 e.TextColor = MenuTheme.TextPrimary;
+            }
 
             base.OnRenderItemText(e);
         }

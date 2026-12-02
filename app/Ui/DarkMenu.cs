@@ -53,12 +53,12 @@ internal static class DarkMenu
         IsHitTestVisible = false
     };
 
-    public static MenuItem Item(string text, Action action, string? shortcut = null)
+    public static MenuItem Item(string text, Action action, string? shortcut = null, bool primary = false)
     {
         EnsureTemplates();
         var item = new MenuItem
         {
-            Header = BuildRow(text, shortcut),
+            Header = BuildRow(text, shortcut, primary),
             Template = _itemTemplate!,
             Background = Brushes.Transparent,
             Foreground = Palette.Text,
@@ -98,13 +98,13 @@ internal static class DarkMenu
     {
         Height = 1,
         Background = Palette.Divider,
-        Margin = new Thickness(8, 5, 8, 5),
+        Margin = new Thickness(10, 4, 10, 4),
         IsHitTestVisible = false
     };
 
-    private static Grid BuildRow(string text, string? shortcut)
+    private static Grid BuildRow(string text, string? shortcut, bool primary = false)
     {
-        var grid = new Grid { MinWidth = 196 };
+        var grid = new Grid { MinWidth = 186 };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
@@ -114,6 +114,7 @@ internal static class DarkMenu
             Foreground = Palette.Text,
             FontFamily = Palette.Font,
             FontSize = 12.5,
+            FontWeight = primary ? FontWeights.SemiBold : FontWeights.Normal,
             VerticalAlignment = VerticalAlignment.Center
         };
         Grid.SetColumn(label, 0);
@@ -124,10 +125,10 @@ internal static class DarkMenu
             var hint = new TextBlock
             {
                 Text = shortcut,
-                Foreground = Palette.Muted,
-                FontFamily = Palette.Mono,
+                Foreground = Palette.Subtle,
+                FontFamily = Palette.Font,
                 FontSize = 10.5,
-                Margin = new Thickness(20, 0, 0, 0),
+                Margin = new Thickness(22, 0, 0, 0),
                 VerticalAlignment = VerticalAlignment.Center
             };
             Grid.SetColumn(hint, 1);
@@ -139,7 +140,7 @@ internal static class DarkMenu
 
     private static Grid BuildSubmenuRow(string text, string? valueHint)
     {
-        var grid = new Grid { MinWidth = 196 };
+        var grid = new Grid { MinWidth = 186 };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -160,10 +161,10 @@ internal static class DarkMenu
             var hint = new TextBlock
             {
                 Text = valueHint,
-                Foreground = Palette.Muted,
-                FontFamily = Palette.Mono,
+                Foreground = Palette.Subtle,
+                FontFamily = Palette.Font,
                 FontSize = 10.5,
-                Margin = new Thickness(16, 0, 0, 0),
+                Margin = new Thickness(18, 0, 0, 0),
                 VerticalAlignment = VerticalAlignment.Center
             };
             Grid.SetColumn(hint, 1);
@@ -173,9 +174,9 @@ internal static class DarkMenu
         var arrow = new TextBlock
         {
             Text = "›",
-            Foreground = Palette.Muted,
+            Foreground = Palette.Subtle,
             FontFamily = Palette.Font,
-            FontSize = 14,
+            FontSize = 13.5,
             Margin = new Thickness(8, -1, 0, 0),
             VerticalAlignment = VerticalAlignment.Center
         };
@@ -219,7 +220,7 @@ internal static class DarkMenu
         border.Name = "Row";
         border.SetValue(Border.BackgroundProperty, Brushes.Transparent);
         border.SetValue(Border.CornerRadiusProperty, new CornerRadius(6));
-        border.SetValue(Border.PaddingProperty, new Thickness(10, 6.5, 11, 6.5));
+        border.SetValue(Border.PaddingProperty, new Thickness(10, 5.5, 10, 5.5));
         border.SetValue(TextElement.ForegroundProperty, Palette.Text);
 
         var presenter = new FrameworkElementFactory(typeof(ContentPresenter));
@@ -243,7 +244,7 @@ internal static class DarkMenu
         border.Name = "Row";
         border.SetValue(Border.BackgroundProperty, Brushes.Transparent);
         border.SetValue(Border.CornerRadiusProperty, new CornerRadius(6));
-        border.SetValue(Border.PaddingProperty, new Thickness(10, 6.5, 11, 6.5));
+        border.SetValue(Border.PaddingProperty, new Thickness(10, 5.5, 10, 5.5));
         border.SetValue(TextElement.ForegroundProperty, Palette.Text);
 
         var presenter = new FrameworkElementFactory(typeof(ContentPresenter));

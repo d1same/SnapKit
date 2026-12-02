@@ -17,13 +17,12 @@ internal static class ShotMenu
     {
         var menu = DarkMenu.Create();
 
-        // ── Share & Save ───────────────────────────────────────────────────────
-        menu.Items.Add(DarkMenu.SectionHeader("Share & Save"));
-        menu.Items.Add(DarkMenu.Item("Copy image", () =>
+        // Copy / Save / Print
+        menu.Items.Add(DarkMenu.Item("Copy", () =>
         {
             surface.CommitEditing();
             owner.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(session.Copy));
-        }, "Ctrl+C"));
+        }, "Ctrl+C", primary: true));
         menu.Items.Add(DarkMenu.Item("Quick Save", () =>
         {
             surface.CommitEditing();
@@ -40,29 +39,26 @@ internal static class ShotMenu
             owner.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() => session.Print(owner)));
         }, "Ctrl+P"));
 
-        // ── Smart Tools ────────────────────────────────────────────────────────
+        // Tools
         menu.Items.Add(DarkMenu.Separator());
-        menu.Items.Add(DarkMenu.SectionHeader("Smart Tools"));
-        menu.Items.Add(DarkMenu.Item("Copy text / table (OCR)", () =>
+        menu.Items.Add(DarkMenu.Item("Copy text (OCR)", () =>
         {
             surface.CommitEditing();
             onOcr();
         }));
-        menu.Items.Add(DarkMenu.Item("Auto-blur sensitive info", () =>
+        menu.Items.Add(DarkMenu.Item("Auto-blur sensitive", () =>
         {
             surface.CommitEditing();
             session.AutoBlurSensitive(useRedact: false);
         }));
-        menu.Items.Add(DarkMenu.Item("Pin floating on top", () =>
+        menu.Items.Add(DarkMenu.Item("Pin on top", () =>
         {
             surface.CommitEditing();
             onPin();
         }));
 
-        // ── Appearance ─────────────────────────────────────────────────────────
+        // Frame & Stamp
         menu.Items.Add(DarkMenu.Separator());
-        menu.Items.Add(DarkMenu.SectionHeader("Appearance"));
-
         var frameMenu = DarkMenu.Submenu("Frame", "Off");
         var frameOff = DarkMenu.Item("Off", () => session.SetBackdrop(BackdropPreset.None));
         var frameClean = DarkMenu.Item("Clean (Light)", () => session.SetBackdrop(BackdropPreset.Clean));
@@ -74,15 +70,15 @@ internal static class ShotMenu
         frameMenu.Items.Add(frameSlate);
         menu.Items.Add(frameMenu);
 
-        var stampItem = DarkMenu.Item("Ticket proof stamp", () =>
+        var stampItem = DarkMenu.Item("Proof stamp", () =>
         {
             session.SetStamp(!session.Document.ShowStamp);
         }, "Off");
         menu.Items.Add(stampItem);
 
-        // ── Cleanup ────────────────────────────────────────────────────────────
+        // Cleanup
         menu.Items.Add(DarkMenu.Separator());
-        menu.Items.Add(DarkMenu.Item("Clear all marks", () =>
+        menu.Items.Add(DarkMenu.Item("Clear marks", () =>
         {
             surface.CommitEditing();
             session.ClearAll();
@@ -103,7 +99,7 @@ internal static class ShotMenu
             DarkMenu.SetLabel(frameDark, "Dark", cur == BackdropPreset.Dark ? "✓" : null);
             DarkMenu.SetLabel(frameSlate, "Slate", cur == BackdropPreset.Slate ? "✓" : null);
 
-            DarkMenu.SetLabel(stampItem, "Ticket proof stamp", session.Document.ShowStamp ? "On" : "Off");
+            DarkMenu.SetLabel(stampItem, "Proof stamp", session.Document.ShowStamp ? "On" : "Off");
         };
         menu.Closed += (_, _) =>
         {
