@@ -45,6 +45,84 @@ internal sealed class SettingsWindow : Window
         header.Children.Add(versionPill);
         stack.Children.Add(header);
 
+        // Appearance Card
+        stack.Children.Add(UiChrome.SectionLabel("Appearance"));
+        var themeRow = new Grid { Margin = new Thickness(4, 2, 4, 2) };
+        themeRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        themeRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var themeLabels = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        themeLabels.Children.Add(new TextBlock
+        {
+            Text = "Theme",
+            Foreground = Palette.Text,
+            FontFamily = Palette.Font,
+            FontSize = 13.5
+        });
+        themeLabels.Children.Add(new TextBlock
+        {
+            Text = "Dark, Light, or follow Windows. Both themes keep crisp borders so toolbars stand out on any background.",
+            Foreground = Palette.Muted,
+            FontFamily = Palette.Font,
+            FontSize = 11.5,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 2, 14, 0)
+        });
+
+        var themeSwitchRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        foreach (var (mode, label) in new[] { (AppTheme.Dark, "Dark"), (AppTheme.Light, "Light"), (AppTheme.System, "System") })
+        {
+            var captured = mode;
+            bool active = state.Settings.Theme == mode;
+            var chip = new Border
+            {
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(11, 5, 11, 5),
+                Margin = new Thickness(1, 0, 1, 0),
+                Background = active ? Palette.ActiveSurface : System.Windows.Media.Brushes.Transparent,
+                Cursor = Cursors.Hand,
+                SnapsToDevicePixels = true,
+                Child = new TextBlock
+                {
+                    Text = label,
+                    Foreground = active ? Palette.Ink : Palette.Muted,
+                    FontFamily = Palette.Font,
+                    FontSize = 12,
+                    FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal,
+                    VerticalAlignment = VerticalAlignment.Center
+                }
+            };
+            chip.MouseEnter += (_, _) => { if (!active) chip.Background = Palette.Hover; };
+            chip.MouseLeave += (_, _) => { if (!active) chip.Background = System.Windows.Media.Brushes.Transparent; };
+            chip.MouseLeftButtonUp += (_, e) =>
+            {
+                e.Handled = true;
+                if (_state.Settings.Theme == captured)
+                    return;
+                _state.Settings.Theme = captured;
+                _state.SaveSettings();
+                Palette.Apply(captured);
+                _state.Tray?.RefreshTheme();
+                ReopenWithTheme();
+            };
+            themeSwitchRow.Children.Add(chip);
+        }
+        var themeSwitch = new Border
+        {
+            Background = Palette.Group,
+            BorderBrush = Palette.Line,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(2),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = themeSwitchRow
+        };
+        Grid.SetColumn(themeLabels, 0);
+        Grid.SetColumn(themeSwitch, 1);
+        themeRow.Children.Add(themeLabels);
+        themeRow.Children.Add(themeSwitch);
+        stack.Children.Add(UiChrome.Card(themeRow, new Thickness(12, 10, 12, 10)));
+
         // Shortcuts Card
         stack.Children.Add(UiChrome.SectionLabel("Global shortcuts"));
         var shortcutsContent = new StackPanel();
@@ -447,6 +525,26 @@ internal sealed class SettingsWindow : Window
         }
         _note.Foreground = Palette.Text;
         _note.Text = "Shortcut saved.";
+    }
+
+    private void ReopenWithTheme()
+    {
+        double left = Left;
+        double top = Top;
+        double width = ActualWidth > 0 ? ActualWidth : Width;
+        double height = ActualHeight > 0 ? ActualHeight : Height;
+        StopListening();
+        var fresh = new SettingsWindow(_state)
+        {
+            WindowStartupLocation = WindowStartupLocation.Manual,
+            Left = left,
+            Top = top,
+            Width = width,
+            Height = height
+        };
+        fresh.Show();
+        fresh.Activate();
+        Close();
     }
 
     private void StopListening()

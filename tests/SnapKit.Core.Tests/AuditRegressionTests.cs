@@ -213,4 +213,29 @@ public class AuditRegressionTests
             undos++;
         Assert.Equal(64, undos);
     }
+
+    [Fact]
+    public void SettingsStore_theme_roundtrip_and_defaults()
+    {
+        string tempFile = Path.Combine(Path.GetTempPath(), $"snapkit-theme-{Guid.NewGuid():N}.json");
+        try
+        {
+            var settings = AppSettings.CreateDefault();
+            Assert.Equal(AppTheme.Dark, settings.Theme);
+
+            settings.Theme = AppTheme.Light;
+            SettingsStore.Save(settings, tempFile);
+            var loadedLight = SettingsStore.Load(tempFile);
+            Assert.Equal(AppTheme.Light, loadedLight.Theme);
+
+            settings.Theme = AppTheme.System;
+            SettingsStore.Save(settings, tempFile);
+            var loadedSystem = SettingsStore.Load(tempFile);
+            Assert.Equal(AppTheme.System, loadedSystem.Theme);
+        }
+        finally
+        {
+            if (File.Exists(tempFile)) File.Delete(tempFile);
+        }
+    }
 }

@@ -642,21 +642,31 @@ internal sealed class ToolbarView : StackPanel
         ColorPicked?.Invoke(_hex.Text);
     }
 
+    private static readonly DropShadowEffect DarkPillShadow = CreateFrozenShadow(0.50);
+    private static readonly DropShadowEffect LightPillShadow = CreateFrozenShadow(0.28);
+
+    private static DropShadowEffect CreateFrozenShadow(double opacity)
+    {
+        var shadow = new DropShadowEffect
+        {
+            BlurRadius = 18,
+            ShadowDepth = 3,
+            Opacity = opacity,
+            Color = Colors.Black
+        };
+        shadow.Freeze();
+        return shadow;
+    }
+
     private static Border FloatingPill(UIElement child, double cornerRadius, Thickness padding) => new()
     {
         Background = Palette.Toolbar,
-        BorderBrush = Palette.Line,
+        BorderBrush = Palette.LineStrong,
         BorderThickness = new Thickness(1),
         CornerRadius = new CornerRadius(cornerRadius),
         Padding = padding,
         SnapsToDevicePixels = true,
-        Effect = new DropShadowEffect
-        {
-            BlurRadius = 18,
-            ShadowDepth = 3,
-            Opacity = 0.48,
-            Color = Colors.Black
-        },
+        Effect = Palette.IsLight ? LightPillShadow : DarkPillShadow,
         Child = child
     };
 

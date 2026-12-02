@@ -9,15 +9,27 @@ namespace SnapKit;
 
 internal static class DarkMenu
 {
-    private static readonly ControlTemplate MenuTemplate = BuildMenu();
-    private static readonly ControlTemplate ItemTemplate = BuildItem();
-    private static readonly ControlTemplate SubmenuTemplate = BuildSubmenuItem();
+    private static bool? _templatesForLight;
+    private static ControlTemplate? _menuTemplate;
+    private static ControlTemplate? _itemTemplate;
+    private static ControlTemplate? _submenuTemplate;
+
+    private static void EnsureTemplates()
+    {
+        if (_templatesForLight == Palette.IsLight && _menuTemplate != null && _itemTemplate != null && _submenuTemplate != null)
+            return;
+        _templatesForLight = Palette.IsLight;
+        _menuTemplate = BuildMenu();
+        _itemTemplate = BuildItem();
+        _submenuTemplate = BuildSubmenuItem();
+    }
 
     public static ContextMenu Create()
     {
+        EnsureTemplates();
         return new ContextMenu
         {
-            Template = MenuTemplate,
+            Template = _menuTemplate!,
             Background = Brushes.Transparent,
             Foreground = Palette.Text,
             BorderBrush = Brushes.Transparent,
@@ -43,10 +55,11 @@ internal static class DarkMenu
 
     public static MenuItem Item(string text, Action action, string? shortcut = null)
     {
+        EnsureTemplates();
         var item = new MenuItem
         {
             Header = BuildRow(text, shortcut),
-            Template = ItemTemplate,
+            Template = _itemTemplate!,
             Background = Brushes.Transparent,
             Foreground = Palette.Text,
             FontFamily = Palette.Font,
@@ -61,10 +74,11 @@ internal static class DarkMenu
 
     public static MenuItem Submenu(string text, string? hint = null)
     {
+        EnsureTemplates();
         return new MenuItem
         {
             Header = BuildSubmenuRow(text, hint),
-            Template = SubmenuTemplate,
+            Template = _submenuTemplate!,
             Background = Brushes.Transparent,
             Foreground = Palette.Text,
             FontFamily = Palette.Font,
@@ -179,7 +193,7 @@ internal static class DarkMenu
 
         var border = new FrameworkElementFactory(typeof(Border));
         border.SetValue(Border.BackgroundProperty, Palette.Card);
-        border.SetValue(Border.BorderBrushProperty, Palette.Line);
+        border.SetValue(Border.BorderBrushProperty, Palette.IsLight ? Palette.LineStrong : Palette.Line);
         border.SetValue(Border.BorderThicknessProperty, new Thickness(1));
         border.SetValue(Border.CornerRadiusProperty, new CornerRadius(10));
         border.SetValue(Border.PaddingProperty, new Thickness(5, 6, 5, 6));
@@ -188,7 +202,7 @@ internal static class DarkMenu
         {
             BlurRadius = 16,
             ShadowDepth = 3,
-            Opacity = 0.5,
+            Opacity = Palette.IsLight ? 0.24 : 0.5,
             Color = Colors.Black
         });
 
@@ -257,7 +271,7 @@ internal static class DarkMenu
 
         var popCard = new FrameworkElementFactory(typeof(Border));
         popCard.SetValue(Border.BackgroundProperty, Palette.Card);
-        popCard.SetValue(Border.BorderBrushProperty, Palette.Line);
+        popCard.SetValue(Border.BorderBrushProperty, Palette.IsLight ? Palette.LineStrong : Palette.Line);
         popCard.SetValue(Border.BorderThicknessProperty, new Thickness(1));
         popCard.SetValue(Border.CornerRadiusProperty, new CornerRadius(10));
         popCard.SetValue(Border.PaddingProperty, new Thickness(5, 6, 5, 6));
@@ -265,7 +279,7 @@ internal static class DarkMenu
         {
             BlurRadius = 14,
             ShadowDepth = 2,
-            Opacity = 0.5,
+            Opacity = Palette.IsLight ? 0.22 : 0.5,
             Color = Colors.Black
         });
 

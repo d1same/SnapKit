@@ -140,7 +140,7 @@ internal sealed class PinnedWindow : Window
         Content = new Border
         {
             Background = Palette.Bg,
-            BorderBrush = Palette.Line,
+            BorderBrush = Palette.LineStrong,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(9),
             ClipToBounds = true,
@@ -148,7 +148,7 @@ internal sealed class PinnedWindow : Window
             Effect = new System.Windows.Media.Effects.DropShadowEffect
             {
                 BlurRadius = 18,
-                Opacity = 0.5,
+                Opacity = Palette.IsLight ? 0.28 : 0.5,
                 ShadowDepth = 3,
                 Color = Colors.Black
             }

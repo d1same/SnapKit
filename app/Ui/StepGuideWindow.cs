@@ -445,11 +445,11 @@ internal sealed class StepGuideWindow : Window
             totalH += cardPad + stepHeadH + item.DrawH + cardPad + cardGap;
         totalH += pad - cardGap;
 
-        var bg = _darkTheme ? Palette.Bg : Palette.Freeze(0xFF, 0xFF, 0xFF);
-        var cardBg = _darkTheme ? Palette.Card : Palette.Freeze(0xF8, 0xFA, 0xFC);
-        var border = _darkTheme ? Palette.Line : Palette.Freeze(0xE2, 0xE8, 0xF0);
-        var ink = _darkTheme ? Palette.Text : Palette.Freeze(0x0F, 0x17, 0x2A);
-        var muted = _darkTheme ? Palette.Muted : Palette.Freeze(0x64, 0x74, 0x8B);
+        var bg = _darkTheme ? Palette.Freeze(0x15, 0x15, 0x15) : Palette.Freeze(0xFF, 0xFF, 0xFF);
+        var cardBg = _darkTheme ? Palette.Freeze(0x22, 0x22, 0x22) : Palette.Freeze(0xF8, 0xFA, 0xFC);
+        var border = _darkTheme ? Palette.Freeze(0x2E, 0x2E, 0x2E) : Palette.Freeze(0xE2, 0xE8, 0xF0);
+        var ink = _darkTheme ? Palette.Freeze(0xF2, 0xF2, 0xF2) : Palette.Freeze(0x0F, 0x17, 0x2A);
+        var muted = _darkTheme ? Palette.Freeze(0x8A, 0x8A, 0x8A) : Palette.Freeze(0x64, 0x74, 0x8B);
 
         var visual = new DrawingVisual();
         using (var dc = visual.RenderOpen())

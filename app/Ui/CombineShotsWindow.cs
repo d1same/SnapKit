@@ -425,9 +425,9 @@ internal sealed class CombineShotsWindow : Window
         var sizes = _selected.Select(s => (s.Image.Width, s.Image.Height)).ToList();
         var plan = MultiShotComposer.Measure(sizes, _layout, padding: 20, gap: 16, labelHeight: labelH);
 
-        var bg = _darkTheme ? Palette.Bg : Palette.Freeze(0xF4, 0xF6, 0xF9);
-        var border = _darkTheme ? Palette.LineStrong : Palette.Freeze(0xCB, 0xD5, 0xE1);
-        var ink = _darkTheme ? Palette.Text : Palette.Freeze(0x0F, 0x17, 0x2A);
+        var bg = _darkTheme ? Palette.Freeze(0x15, 0x15, 0x15) : Palette.Freeze(0xF4, 0xF6, 0xF9);
+        var border = _darkTheme ? Palette.Freeze(0x40, 0x40, 0x40) : Palette.Freeze(0xCB, 0xD5, 0xE1);
+        var ink = _darkTheme ? Palette.Freeze(0xF2, 0xF2, 0xF2) : Palette.Freeze(0x0F, 0x17, 0x2A);
 
         var visual = new DrawingVisual();
         using (var dc = visual.RenderOpen())

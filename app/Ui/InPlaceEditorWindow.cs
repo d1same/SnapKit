@@ -9,9 +9,6 @@ namespace SnapKit;
 internal sealed class InPlaceEditorWindow : Window
 {
     private static readonly SolidColorBrush AccentBlue = Palette.Freeze(0x0A, 0x84, 0xFF);
-    private static readonly SolidColorBrush BadgeBg = Palette.Freeze(0x16, 0x16, 0x16, 0xEC);
-    private static readonly SolidColorBrush MoveGripBg = Palette.Freeze(0x1C, 0x1C, 0x1C, 0xE6);
-    private static readonly SolidColorBrush MoveGripHoverBg = Palette.Freeze(0x28, 0x28, 0x28, 0xF5);
     private static readonly SolidColorBrush DimBrush = Palette.Freeze(0, 0, 0, 0x78);
 
     // Pre-parsed frozen directional arrow geometries (zero Geometry.Parse allocations on hover)
@@ -641,7 +638,7 @@ internal sealed class InPlaceEditorWindow : Window
         var stroke = new Path
         {
             Data = geom,
-            Stroke = Palette.TextBright,
+            Stroke = Brushes.White,
             StrokeThickness = 3.0,
             StrokeStartLineCap = PenLineCap.Round,
             StrokeEndLineCap = PenLineCap.Round,
@@ -665,8 +662,8 @@ internal sealed class InPlaceEditorWindow : Window
         Width = horizontal ? 22 : 6,
         Height = horizontal ? 6 : 22,
         CornerRadius = new CornerRadius(3),
-        Background = Palette.TextBright,
-        BorderBrush = Palette.Ink,
+        Background = Brushes.White,
+        BorderBrush = Palette.DarkInk,
         BorderThickness = new Thickness(1.1),
         IsHitTestVisible = false,
         SnapsToDevicePixels = true
@@ -699,8 +696,8 @@ internal sealed class InPlaceEditorWindow : Window
         };
         return new Border
         {
-            Background = MoveGripBg,
-            BorderBrush = Palette.Freeze(255, 255, 255, 0x38),
+            Background = Palette.Toolbar,
+            BorderBrush = Palette.LineStrong,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(9),
             Padding = new Thickness(8, 3, 9, 3),
@@ -735,7 +732,7 @@ internal sealed class InPlaceEditorWindow : Window
             Width = 24,
             Height = 24,
             CornerRadius = new CornerRadius(12),
-            Background = BadgeBg,
+            Background = Palette.Toolbar,
             BorderBrush = AccentBlue,
             BorderThickness = new Thickness(1.4),
             Visibility = Visibility.Collapsed,
@@ -768,7 +765,7 @@ internal sealed class InPlaceEditorWindow : Window
                 || (i == 1 && edge == SelectionEdge.NorthEast)
                 || (i == 2 && edge == SelectionEdge.SouthEast)
                 || (i == 3 && edge == SelectionEdge.SouthWest);
-            _cornerStrokes[i].Stroke = active ? AccentBlue : Palette.TextBright;
+            _cornerStrokes[i].Stroke = active ? AccentBlue : Brushes.White;
             _cornerStrokes[i].StrokeThickness = active ? 3.5 : 3.0;
         }
         for (int i = 0; i < _edgeHandles.Length; i++)
@@ -777,13 +774,13 @@ internal sealed class InPlaceEditorWindow : Window
                 || (i == 1 && edge == SelectionEdge.South)
                 || (i == 2 && edge == SelectionEdge.West)
                 || (i == 3 && edge == SelectionEdge.East);
-            _edgeHandles[i].Background = active ? AccentBlue : Palette.TextBright;
-            _edgeHandles[i].BorderBrush = active ? Palette.TextBright : Palette.Ink;
+            _edgeHandles[i].Background = active ? AccentBlue : Brushes.White;
+            _edgeHandles[i].BorderBrush = active ? Brushes.White : Palette.DarkInk;
         }
 
         bool moveActive = edge == SelectionEdge.Move;
-        _moveGrip.Background = moveActive ? MoveGripHoverBg : MoveGripBg;
-        _moveGrip.BorderBrush = moveActive ? AccentBlue : Palette.Freeze(255, 255, 255, 0x38);
+        _moveGrip.Background = moveActive ? Palette.Hover : Palette.Toolbar;
+        _moveGrip.BorderBrush = moveActive ? AccentBlue : Palette.LineStrong;
 
         var cursor = CursorFor(edge);
         Cursor = cursor;

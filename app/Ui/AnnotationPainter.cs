@@ -301,7 +301,7 @@ internal static class AnnotationPainter
         return new Point(center.X + dx * scale, center.Y + dy * scale);
     }
 
-    private static Brush Contrast(string hex) => ShapeMath.IsDark(hex) ? Brushes.White : Palette.Ink;
+    private static Brush Contrast(string hex) => ShapeMath.IsDark(hex) ? Brushes.White : Palette.DarkInk;
 
     private static Point P(PointD point) => new(point.X, point.Y);
 }

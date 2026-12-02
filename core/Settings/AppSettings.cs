@@ -1,5 +1,12 @@
 namespace SnapKit;
 
+public enum AppTheme
+{
+    Dark,
+    Light,
+    System
+}
+
 public sealed class SavedRegion
 {
     public int X { get; set; }
@@ -30,6 +37,7 @@ public sealed class AppSettings
     public bool CaptureFlash { get; set; } = true;
     public bool ShutterSound { get; set; }
     public bool CloseOnClickAway { get; set; } = true;
+    public AppTheme Theme { get; set; } = AppTheme.Dark;
     public string QuickSaveFolder { get; set; } = "";
     public SavedRegion? LastArea { get; set; }
 

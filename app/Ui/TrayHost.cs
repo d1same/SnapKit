@@ -115,6 +115,38 @@ internal sealed class TrayHost : IDisposable
             dispatcher.BeginInvoke(action);
     }
 
+    public void RefreshTheme()
+    {
+        if (_disposed)
+            return;
+        try
+        {
+            ApplyMenuTheme(_menu);
+            if (_menu.IsHandleCreated)
+                WindowChrome.UseDarkPopup(_menu.Handle);
+            _menu.Invalidate(true);
+        }
+        catch
+        {
+            // Tray menu may be disposed during shutdown.
+        }
+    }
+
+    private static void ApplyMenuTheme(ToolStripDropDown dropDown)
+    {
+        dropDown.BackColor = MenuTheme.Surface;
+        dropDown.ForeColor = MenuTheme.TextPrimary;
+        foreach (ToolStripItem item in dropDown.Items)
+        {
+            if (Equals(item.Tag, SectionHeaderTag))
+                item.ForeColor = MenuTheme.TextHeader;
+            else
+                item.ForeColor = MenuTheme.TextPrimary;
+            if (item is ToolStripMenuItem mi && mi.HasDropDownItems)
+                ApplyMenuTheme(mi.DropDown);
+        }
+    }
+
     private void OnUpdateAvailable(ReleaseInfo info)
     {
         try
@@ -122,7 +154,7 @@ internal sealed class TrayHost : IDisposable
             string ver = info.Tag.TrimStart('v', 'V');
             _updateItem.Text = $"Update available (v{ver})  ●";
             _updateItem.Font = MenuFontBold;
-            _updateItem.ForeColor = Color.FromArgb(242, 242, 242);
+            _updateItem.ForeColor = MenuTheme.TextPrimary;
             _icon.Text = ClampTooltip($"{Brand.Name} {ReleaseClient.Display} · v{ver} ready");
 
             var badgeIcon = IconFactory.LoadWithUpdateDot();
@@ -233,6 +265,7 @@ internal sealed class TrayHost : IDisposable
 
     private void RebuildDynamicItems()
     {
+        ApplyMenuTheme(_menu);
         ApplyShortcut(_areaItem, CaptureAction.Area);
         ApplyShortcut(_repeatLast, CaptureAction.RepeatLastArea);
         ApplyShortcut(_windowItem, CaptureAction.Window);
@@ -293,8 +326,8 @@ internal sealed class TrayHost : IDisposable
             Renderer = new DarkMenuRenderer(),
             ShowImageMargin = false,
             Font = MenuFont,
-            BackColor = Color.FromArgb(34, 34, 34),
-            ForeColor = Color.FromArgb(242, 242, 242),
+            BackColor = MenuTheme.Surface,
+            ForeColor = MenuTheme.TextPrimary,
             Padding = new Padding(5, 6, 5, 6)
         };
         AttachRoundedChrome(menu);
@@ -306,7 +339,7 @@ internal sealed class TrayHost : IDisposable
         Enabled = false,
         Tag = SectionHeaderTag,
         Font = HeaderFont,
-        ForeColor = Color.FromArgb(120, 120, 120),
+        ForeColor = MenuTheme.TextHeader,
         Padding = new Padding(4, 4, 6, 2)
     };
 
@@ -314,13 +347,13 @@ internal sealed class TrayHost : IDisposable
     {
         var item = new ToolStripMenuItem(text)
         {
-            ForeColor = Color.FromArgb(242, 242, 242),
+            ForeColor = MenuTheme.TextPrimary,
             Font = MenuFont,
             Padding = new Padding(4, 5, 6, 5)
         };
         item.DropDown.Renderer = new DarkMenuRenderer();
-        item.DropDown.BackColor = Color.FromArgb(34, 34, 34);
-        item.DropDown.ForeColor = Color.FromArgb(242, 242, 242);
+        item.DropDown.BackColor = MenuTheme.Surface;
+        item.DropDown.ForeColor = MenuTheme.TextPrimary;
         item.DropDown.Font = MenuFont;
         item.DropDown.Padding = new Padding(5, 6, 5, 6);
         if (item.DropDown is ToolStripDropDownMenu dropMenu)
@@ -352,7 +385,7 @@ internal sealed class TrayHost : IDisposable
     {
         var item = new ToolStripMenuItem(text)
         {
-            ForeColor = Color.FromArgb(242, 242, 242),
+            ForeColor = MenuTheme.TextPrimary,
             Font = MenuFont,
             Padding = new Padding(4, 5, 6, 5),
             Enabled = !withDisabled
@@ -361,17 +394,21 @@ internal sealed class TrayHost : IDisposable
         return item;
     }
 
+    private static class MenuTheme
+    {
+        public static Color Surface => Palette.IsLight ? Color.FromArgb(245, 247, 250) : Color.FromArgb(31, 32, 36);
+        public static Color BorderColor => Palette.IsLight ? Color.FromArgb(190, 200, 214) : Color.FromArgb(52, 55, 62);
+        public static Color HoverFill => Palette.IsLight ? Color.FromArgb(224, 231, 240) : Color.FromArgb(51, 54, 60);
+        public static Color HoverBorder => Palette.IsLight ? Color.FromArgb(198, 208, 222) : Color.FromArgb(72, 77, 86);
+        public static Color PressedFill => Palette.IsLight ? Color.FromArgb(210, 219, 230) : Color.FromArgb(61, 65, 72);
+        public static Color TextPrimary => Palette.IsLight ? Color.FromArgb(17, 24, 39) : Color.FromArgb(242, 243, 245);
+        public static Color TextMuted => Palette.IsLight ? Color.FromArgb(75, 85, 99) : Color.FromArgb(148, 153, 163);
+        public static Color TextHeader => Palette.IsLight ? Color.FromArgb(100, 116, 139) : Color.FromArgb(116, 121, 132);
+        public static Color TextDisabled => Palette.IsLight ? Color.FromArgb(148, 163, 184) : Color.FromArgb(102, 106, 114);
+    }
+
     private sealed class DarkMenuRenderer : ToolStripProfessionalRenderer
     {
-        private static readonly Color Surface = Color.FromArgb(34, 34, 34);
-        private static readonly Color BorderColor = Color.FromArgb(46, 46, 46);
-        private static readonly Color HoverFill = Color.FromArgb(50, 50, 50);
-        private static readonly Color HoverBorder = Color.FromArgb(62, 62, 62);
-        private static readonly Color TextPrimary = Color.FromArgb(242, 242, 242);
-        private static readonly Color TextMuted = Color.FromArgb(138, 138, 138);
-        private static readonly Color TextHeader = Color.FromArgb(116, 116, 116);
-        private static readonly Color TextDisabled = Color.FromArgb(102, 102, 102);
-
         public DarkMenuRenderer() : base(new DarkColors())
         {
             RoundedEdges = false;
@@ -379,13 +416,13 @@ internal sealed class TrayHost : IDisposable
 
         protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e)
         {
-            using var brush = new SolidBrush(Surface);
+            using var brush = new SolidBrush(MenuTheme.Surface);
             e.Graphics.FillRectangle(brush, e.AffectedBounds);
         }
 
         protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e)
         {
-            using var pen = new Pen(BorderColor, 1);
+            using var pen = new Pen(MenuTheme.BorderColor, 1);
             var rect = new Rectangle(0, 0, e.AffectedBounds.Width - 1, e.AffectedBounds.Height - 1);
             e.Graphics.DrawRectangle(pen, rect);
         }
@@ -399,8 +436,8 @@ internal sealed class TrayHost : IDisposable
             g.SmoothingMode = SmoothingMode.AntiAlias;
             var rect = new Rectangle(2, 1, Math.Max(4, e.Item.Width - 5), Math.Max(4, e.Item.Height - 3));
             using var path = RoundedRect(rect, 6);
-            using var fill = new SolidBrush(HoverFill);
-            using var stroke = new Pen(HoverBorder, 1);
+            using var fill = new SolidBrush(MenuTheme.HoverFill);
+            using var stroke = new Pen(MenuTheme.HoverBorder, 1);
             g.FillPath(fill, path);
             g.DrawPath(stroke, path);
             g.SmoothingMode = prev;
@@ -409,7 +446,7 @@ internal sealed class TrayHost : IDisposable
         protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
         {
             int y = e.Item.Height / 2;
-            using var pen = new Pen(BorderColor, 1);
+            using var pen = new Pen(MenuTheme.BorderColor, 1);
             e.Graphics.DrawLine(pen, 8, y, e.Item.Width - 8, y);
         }
 
@@ -418,7 +455,7 @@ internal sealed class TrayHost : IDisposable
             var g = e.Graphics;
             var prev = g.SmoothingMode;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            Color color = e.Item is { Enabled: false } ? TextDisabled : TextPrimary;
+            Color color = e.Item is { Enabled: false } ? MenuTheme.TextDisabled : MenuTheme.TextPrimary;
             int cx = e.ArrowRectangle.Left + e.ArrowRectangle.Width / 2;
             int cy = e.ArrowRectangle.Top + e.ArrowRectangle.Height / 2;
             using var pen = new Pen(color, 1.5f)
@@ -444,13 +481,13 @@ internal sealed class TrayHost : IDisposable
                 && string.Equals(e.Text, mi.ShortcutKeyDisplayString, StringComparison.Ordinal);
 
             if (isHeader)
-                e.TextColor = TextHeader;
+                e.TextColor = MenuTheme.TextHeader;
             else if (!e.Item.Enabled)
-                e.TextColor = TextDisabled;
+                e.TextColor = MenuTheme.TextDisabled;
             else if (isShortcut)
-                e.TextColor = TextMuted;
+                e.TextColor = MenuTheme.TextMuted;
             else
-                e.TextColor = TextPrimary;
+                e.TextColor = MenuTheme.TextPrimary;
 
             base.OnRenderItemText(e);
         }
@@ -470,22 +507,19 @@ internal sealed class TrayHost : IDisposable
 
     private sealed class DarkColors : ProfessionalColorTable
     {
-        private static readonly Color Surface = Color.FromArgb(34, 34, 34);
-        private static readonly Color BorderColor = Color.FromArgb(46, 46, 46);
-
-        public override Color MenuItemSelected => Color.FromArgb(50, 50, 50);
-        public override Color MenuItemBorder => Color.FromArgb(62, 62, 62);
-        public override Color ToolStripDropDownBackground => Surface;
-        public override Color ImageMarginGradientBegin => Surface;
-        public override Color ImageMarginGradientMiddle => Surface;
-        public override Color ImageMarginGradientEnd => Surface;
-        public override Color MenuBorder => BorderColor;
-        public override Color MenuItemSelectedGradientBegin => Color.FromArgb(50, 50, 50);
-        public override Color MenuItemSelectedGradientEnd => Color.FromArgb(50, 50, 50);
-        public override Color MenuItemPressedGradientBegin => Color.FromArgb(58, 58, 58);
-        public override Color MenuItemPressedGradientMiddle => Color.FromArgb(58, 58, 58);
-        public override Color MenuItemPressedGradientEnd => Color.FromArgb(58, 58, 58);
-        public override Color SeparatorDark => BorderColor;
-        public override Color SeparatorLight => BorderColor;
+        public override Color MenuItemSelected => MenuTheme.HoverFill;
+        public override Color MenuItemBorder => MenuTheme.HoverBorder;
+        public override Color ToolStripDropDownBackground => MenuTheme.Surface;
+        public override Color ImageMarginGradientBegin => MenuTheme.Surface;
+        public override Color ImageMarginGradientMiddle => MenuTheme.Surface;
+        public override Color ImageMarginGradientEnd => MenuTheme.Surface;
+        public override Color MenuBorder => MenuTheme.BorderColor;
+        public override Color MenuItemSelectedGradientBegin => MenuTheme.HoverFill;
+        public override Color MenuItemSelectedGradientEnd => MenuTheme.HoverFill;
+        public override Color MenuItemPressedGradientBegin => MenuTheme.PressedFill;
+        public override Color MenuItemPressedGradientMiddle => MenuTheme.PressedFill;
+        public override Color MenuItemPressedGradientEnd => MenuTheme.PressedFill;
+        public override Color SeparatorDark => MenuTheme.BorderColor;
+        public override Color SeparatorLight => MenuTheme.BorderColor;
     }
 }

@@ -1229,9 +1229,9 @@ internal sealed class VideoEditorWindow : Window
         }
     }
 
-    private static readonly Pen SelectionDashPen = CreateFrozenDashPen(Palette.TextBright, 1.25);
-    private static readonly Pen BlurIdleDashPen = CreateFrozenDashPen(Palette.LineStrong, 1.25);
-    private static readonly Pen HandleBorderPen = CreateFrozenPen(Palette.Ink, 1.5);
+    private static readonly Pen SelectionDashPen = CreateFrozenDashPen(Brushes.White, 1.25);
+    private static readonly Pen BlurIdleDashPen = CreateFrozenDashPen(Palette.Freeze(0x88, 0x88, 0x88), 1.25);
+    private static readonly Pen HandleBorderPen = CreateFrozenPen(Palette.DarkInk, 1.5);
     private static readonly Typeface BlurTagTypeface = new(Palette.Mono, FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
     private static readonly SolidColorBrush BlurTagBg = Palette.Freeze(0x15, 0x15, 0x15, 0xD8);
     private static readonly Dictionary<int, DrawingBrush> BlurTileBrushes = new();

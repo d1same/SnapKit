@@ -51,7 +51,7 @@ internal static class WindowChrome
             return;
         try
         {
-            int enabled = 1;
+            int enabled = Palette.IsLight ? 0 : 1;
             if (NativeMethods.DwmSetWindowAttribute(hwnd, NativeMethods.DwmwaUseImmersiveDarkMode, ref enabled, sizeof(int)) != 0)
                 NativeMethods.DwmSetWindowAttribute(hwnd, NativeMethods.DwmwaUseImmersiveDarkModeOld, ref enabled, sizeof(int));
             int rounded = 2; // DWMWCP_ROUND

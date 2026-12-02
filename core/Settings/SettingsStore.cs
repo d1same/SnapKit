@@ -43,6 +43,8 @@ public static class SettingsStore
             settings.LastFontSize = Math.Clamp(settings.LastFontSize <= 0 ? 18 : settings.LastFontSize, 8, 72);
             settings.QuickSaveFolder ??= "";
             settings.LastTool = string.IsNullOrWhiteSpace(settings.LastTool) ? "Arrow" : settings.LastTool;
+            if (!Enum.IsDefined(settings.Theme))
+                settings.Theme = AppTheme.Dark;
             if (AppSettings.ApplyStartupDefault(settings))
             {
                 try

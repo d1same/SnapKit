@@ -398,7 +398,7 @@ internal sealed class RecordHudWindow : Window
         {
             Margin = new Thickness(10),
             Background = Palette.Toolbar,
-            BorderBrush = Palette.Line,
+            BorderBrush = Palette.LineStrong,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(11),
             Padding = new Thickness(8, 5, 8, 5),
@@ -407,7 +407,7 @@ internal sealed class RecordHudWindow : Window
             {
                 BlurRadius = 18,
                 ShadowDepth = 3,
-                Opacity = 0.5,
+                Opacity = Palette.IsLight ? 0.28 : 0.5,
                 Color = Colors.Black
             },
             Child = new Grid { Children = { _readyRow, _liveContainer } }

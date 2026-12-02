@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Threading;
+using Microsoft.Win32;
 
 namespace SnapKit;
 
@@ -60,6 +61,8 @@ public partial class App : System.Windows.Application
         Failsafe.Start();
 
         var settings = SettingsStore.Load();
+        Palette.Apply(settings.Theme);
+        SystemEvents.UserPreferenceChanged += OnSystemPreferencesChanged;
         _state = new AppState { Settings = settings };
         _state.Hotkeys = new HotkeyHost(_state);
         _state.Coordinator = new CaptureCoordinator(_state);
@@ -195,8 +198,21 @@ public partial class App : System.Windows.Application
     private static bool HasArg(string[] args, string name) =>
         args.Any(arg => string.Equals(arg, name, StringComparison.OrdinalIgnoreCase));
 
+    private void OnSystemPreferencesChanged(object? sender, UserPreferenceChangedEventArgs e)
+    {
+        if (e.Category is UserPreferenceCategory.General or UserPreferenceCategory.Color or UserPreferenceCategory.VisualStyle)
+        {
+            Dispatcher.BeginInvoke(() =>
+            {
+                Palette.RefreshForSystemChange();
+                _state?.Tray?.RefreshTheme();
+            });
+        }
+    }
+
     protected override void OnExit(ExitEventArgs e)
     {
+        SystemEvents.UserPreferenceChanged -= OnSystemPreferencesChanged;
         DispatcherUnhandledException -= OnUnhandled;
         AppDomain.CurrentDomain.UnhandledException -= OnDomain;
         TaskScheduler.UnobservedTaskException -= OnTask;

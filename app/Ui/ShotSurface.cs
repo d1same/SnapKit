@@ -681,7 +681,7 @@ internal sealed class ShotSurface : Grid
         if (_box == null || _editing == null || _box.Visibility != Visibility.Visible)
             return;
         var ink = _editing.Kind == AnnotationKind.Callout
-            ? (ShapeMath.IsDark(_editing.ColorHex) ? Brushes.White : Palette.Ink)
+            ? (ShapeMath.IsDark(_editing.ColorHex) ? Brushes.White : Palette.DarkInk)
             : Palette.Brush(_editing.ColorHex);
         _box.Foreground = ink;
         _box.CaretBrush = ink;
