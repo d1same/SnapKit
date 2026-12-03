@@ -1,5 +1,11 @@
 # SnapKit
 
+<p>
+  <a href="https://apps.microsoft.com/detail/9PHTKVBK521J">
+    <img src="https://get.microsoft.com/images/en-us%20dark.svg" width="200" alt="Get it from Microsoft" />
+  </a>
+</p>
+
 SnapKit is a small, zero-dependency Windows screenshot and tutorial-recording tool for people who write docs, ship code, and share bug reports. It sits in the system tray, grabs a region, and lets you mark it up — or record an annotated MP4/GIF — before you copy it straight to the clipboard.
 
 Nothing is saved to disk unless you ask. Captures stay in memory.
@@ -17,15 +23,23 @@ Nothing is saved to disk unless you ask. Captures stay in memory.
 
 Windows 10 or 11, 64-bit.
 
-[SnapKit 0.5.1](https://github.com/d1same/SnapKit/releases/tag/v0.5.1)
+### Option 1: Microsoft Store (Recommended)
 
-Download `SnapKit-win-x64.zip` from that release. Unzip it and run `SnapKit.exe` once.
+<a href="https://apps.microsoft.com/detail/9PHTKVBK521J">
+  <img src="https://get.microsoft.com/images/en-us%20dark.svg" width="200" alt="Get it from Microsoft" />
+</a>
+
+Install signed MSIX builds directly from the [Microsoft Store](https://apps.microsoft.com/detail/9PHTKVBK521J) with no SmartScreen prompt and automatic Store updates.
+
+### Option 2: Direct download (GitHub Releases)
+
+Download `SnapKit-win-x64.zip` from the [latest release](https://github.com/d1same/SnapKit/releases/latest) (currently **0.5.5**). Unzip it and run `SnapKit.exe` once.
 
 That first run installs SnapKit for the current user. A non-blocking progress window stays responsive while it copies, so the install is never a silent pause. The program is copied to `%LOCALAPPDATA%\Programs\SnapKit\`, a Start menu shortcut is created, and an entry appears in Settings → Apps so it can be uninstalled. The copy you launched from the zip then closes, and the installed copy opens beside the clock. It also starts with Windows. Turn that off in Settings if you do not want it. Running a newer zip shows **Updating SnapKit**, closes whatever SnapKit is already running, and replaces it.
 
-This build is **0.5.1**. After it is running it periodically checks [d1same/SnapKit](https://github.com/d1same/SnapKit) for a newer GitHub release. If one exists, a badge appears on the tray icon and menu, and an update window shows both versions along with the GitHub release notes. **Update now** streams the download into a versioned temp folder with live `%` and MB progress, then the new copy shows a non-blocking install window while replacing the old one and relaunches with an `--updated` toast and automatic temp cleanup. Both the tray menu and Settings also have **Check for updates…**. A release is published by pushing a `v*` tag. GitHub Actions builds `SnapKit-win-x64.zip` and attaches it to that release. The repository has to be public for that check to see the release, because the app does not ship a GitHub token.
+The direct build periodically checks [d1same/SnapKit](https://github.com/d1same/SnapKit) for a newer GitHub release. If one exists, a badge appears on the tray icon and menu, and an update window shows both versions along with the GitHub release notes. **Update now** streams the download into a versioned temp folder with live `%` and MB progress, then replaces the installed copy and relaunches with an update notification. Both the tray menu and Settings also have **Check for updates…**.
 
-Windows SmartScreen will warn on an unsigned app. Choose **More info**, then **Run anyway**.
+Windows SmartScreen may warn on the unsigned GitHub zip build. Choose **More info**, then **Run anyway** (or install from the [Microsoft Store](https://apps.microsoft.com/detail/9PHTKVBK521J) above for a Microsoft-signed package).
 
 `Ctrl+Alt+Shift+Esc` quits SnapKit immediately, even if a window is stuck on top of the desktop. Esc during a capture cancels it. Esc in the editor closes that window only.
 
@@ -33,16 +47,16 @@ Windows SmartScreen will warn on an unsigned app. Choose **More info**, then **R
 
 Left-click the tray icon to capture an area. Right-click for the organized menu.
 
-You drag a box around a dialog, press `T`, type "Click Save", then press the crisp white **Copy** button on the floating rail. Paste it into chat, email, or a ticket. Right-clicking any capture opens a cleanly grouped menu (**Share & Save**, **Smart Tools** with OCR, Auto-blur sensitive info, and Pin, and **Appearance** with Frame presets and Ticket proof stamp). A file appears only if you press `Ctrl+S`, `Ctrl+Shift+S`, or Save.
+You drag a box around a dialog, press `T`, type "Click Save", then press the crisp **Copy** button on the floating rail. Paste it into chat, email, or a ticket. Right-clicking any capture opens a clean, divider-separated menu (**Copy**, **Save / Print**, **Copy text (OCR)**, **Auto-blur sensitive info**, **Pin**, **Frame**, **Timestamp stamp**, and **Discard**). A file appears only if you press `Ctrl+S`, `Ctrl+Shift+S`, or Save.
 
 ### Tray menu
 
-Organized into three calm sections so first-time users aren't overwhelmed:
+Cleanly grouped with simple dividers:
 
-- **Capture**: **Capture area**, **Capture text / table (OCR)**, and **More captures ▸** (*Window, Full screen, All monitors, Scrolling capture, Repeat last area, Delayed capture 3s / 5s / 10s*)
-- **Tutorials & Recording**: **Record video (MP4)**, **Record GIF**, and **Step-by-step guide…** (*click-by-click client SOP builder*)
-- **Tools**: **Combine recent shots…** (*Before / After or multi-step stitcher*) and **Recent captures ▸** (*last 10, memory only*)
-- **Settings & Shortcuts**, **Check for updates…**, and **Exit**
+- **Capture area**, **Capture text / table (OCR)**, and **More captures ▸** (*Window, Full screen, All monitors, Scrolling capture, Repeat last area, Delayed capture 3s / 5s / 10s*)
+- **Record video (MP4)**, **Record GIF**, and **Step-by-step guide…** (*click-by-click client SOP builder*)
+- **Combine recent shots…** (*Before / After or multi-step stitcher*) and **Recent captures ▸** (*last 10, compact in memory*)
+- **Settings**, **Check for updates…**, and **Exit**
 
 ### While you are selecting
 
@@ -124,7 +138,7 @@ These are the defaults. Change them in Settings. They are stored in `%APPDATA%\S
 
 On Windows 11, SnapKit automatically intercepts `PrtSc` via a low-level keyboard hook so the built-in Snipping Tool does not steal it. Settings also includes a one-click toggle to turn off Windows' **Use the Print screen key to open screen capture** setting permanently.
 
-Settings also configures **Start with Windows** (on), **Close shot on click-away** (on), **Capture flash** (on), **Shutter sound** (off), recording defaults (cursor & click rings, system audio, microphone), your **Quick Save** folder (default `Pictures\SnapKit`), and **Check for updates**. The tray tooltip shows the version (and update status). On Windows 11 the tray icon is placed next to the clock. If it still lands in the overflow, open Settings → Personalization → Taskbar → Other system tray icons and turn SnapKit on.
+Settings also configures **Appearance** (**System**, **Dark**, or **Light** theme), **Start with Windows** (on), **Close shot on click-away** (on), **Capture flash** (on), **Shutter sound** (off), recording defaults (cursor & click rings, system audio, microphone), your **Quick Save** folder (default `Pictures\SnapKit`), and **Check for updates**. The tray tooltip shows the version (and update status). On Windows 11 the tray icon is placed next to the clock. If it still lands in the overflow, open Settings → Personalization → Taskbar → Other system tray icons and turn SnapKit on.
 
 ## Change the name
 
@@ -158,4 +172,3 @@ dotnet test tests/SnapKit.Core.Tests/SnapKit.Core.Tests.csproj -c Release
 - Cross-monitor drag is not supported.
 - After you finish a selection, that screen stays dimmed with the shot sitting on the spot you captured. Drag a corner to resize it or the edge to move it. One dashed line stays on the edge until you copy, save, press `Esc`, or click outside. The toolbar next to the shot names each tool, and a large Copy button copies the picture and closes the shot. `Esc` closes both.
 - `Ctrl+Alt+Shift+Esc` and the tray **Exit** command end the process from outside the window that draws the capture.
-- This build was compiled and unit-tested on Linux. The window, hotkeys, OCR, scrolling capture, and install window were not run on a Windows desktop from here. No Windows machine is connected to this session. Word boxes are mapped from the bitmap Windows OCR actually saw, then onto the picture at the display scale.
