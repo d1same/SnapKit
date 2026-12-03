@@ -457,6 +457,7 @@ internal sealed class RecordHudWindow : Window
                 _recorder = null;
             }
             _onClosedAll();
+            MemoryTrimmer.ScheduleIdleTrim();
         };
 
         RefreshReadyState();

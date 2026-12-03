@@ -86,6 +86,13 @@ internal sealed class LiveDrawOverlayWindow : Window
             WindowChrome.Place(this, _screenX, _screenY, _width, _height, scale, topmost: true, activate: false);
             ApplyClickThrough(clickThrough: true);
         };
+        Closed += (_, _) =>
+        {
+            _closed = true;
+            _fadeTimer.Stop();
+            _marks.Clear();
+            Content = null;
+        };
     }
 
     public AnnotationKind ActiveTool { get; set; } = AnnotationKind.Arrow;

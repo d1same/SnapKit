@@ -208,6 +208,17 @@ internal sealed class CombineShotsWindow : Window
         };
 
         SourceInitialized += (_, _) => WindowChrome.UseDarkTitle(this);
+        Closed += (_, _) =>
+        {
+            _thumbCache.Clear();
+            _preview.Source = null;
+            _lastCombined = null;
+            _available.Clear();
+            _selected.Clear();
+            _listPanel.Children.Clear();
+            Content = null;
+            MemoryTrimmer.ScheduleIdleTrim();
+        };
         RefreshAll();
     }
 
@@ -382,7 +393,8 @@ internal sealed class CombineShotsWindow : Window
     {
         if (!_thumbCache.TryGetValue(cap, out var bmp))
         {
-            bmp = BitmapConvert.ToBitmapSource(cap.Image);
+            // Decode sidebar thumbnails directly at compact width (~120 KB vs ~33 MB raw 4K).
+            bmp = cap.DecodeBitmapSource(maxDecodeWidth: 240);
             _thumbCache[cap] = bmp;
         }
         return bmp;
@@ -422,7 +434,7 @@ internal sealed class CombineShotsWindow : Window
     private BitmapSource RenderCombined()
     {
         int labelH = _labelMode == LabelMode.None ? 0 : 28;
-        var sizes = _selected.Select(s => (s.Image.Width, s.Image.Height)).ToList();
+        var sizes = _selected.Select(s => (s.Width, s.Height)).ToList();
         var plan = MultiShotComposer.Measure(sizes, _layout, padding: 20, gap: 16, labelHeight: labelH);
 
         var bg = _darkTheme ? Palette.Freeze(0x15, 0x15, 0x15) : Palette.Freeze(0xF4, 0xF6, 0xF9);
@@ -454,7 +466,7 @@ internal sealed class CombineShotsWindow : Window
                     dc.DrawText(ft, new Point(r.X, slot.LabelY + 4));
                 }
 
-                var bmp = GetCachedBitmap(_selected[slot.Index]);
+                var bmp = _selected[slot.Index].DecodeBitmapSource();
                 var clip = new RectangleGeometry(r, 6, 6);
                 clip.Freeze();
                 dc.PushClip(clip);
@@ -466,9 +478,7 @@ internal sealed class CombineShotsWindow : Window
 
         var target = new RenderTargetBitmap(plan.TotalWidth, plan.TotalHeight, 96, 96, PixelFormats.Pbgra32);
         target.Render(visual);
-        var converted = new FormatConvertedBitmap(target, PixelFormats.Bgra32, null, 0);
-        converted.Freeze();
-        return converted;
+        return BitmapConvert.DetachRenderTarget(target);
     }
 
     private void CopyCombined()
@@ -478,7 +488,7 @@ internal sealed class CombineShotsWindow : Window
         var img = _lastCombined ?? RenderCombined();
         if (ImageFile.Copy(img))
         {
-            _state.Recent.Add(BitmapConvert.ToPixelBuffer(img));
+            _state.Recent.Add(img);
             _status.Foreground = Palette.Copied;
             _status.Text = "Copied combined image! Paste it straight into your ticket or email.";
         }

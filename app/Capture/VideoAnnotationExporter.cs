@@ -58,6 +58,8 @@ internal static class VideoAnnotationExporter
 
                 long cachedOverlayKey = 0;
                 byte[]? cachedOverlay = null;
+                RenderTargetBitmap? reusableRtb = null;
+                PixelBuffer? reusableVideoFrame = null;
                 int framesWritten = 0;
                 long lastVideoTs = -1;
                 long lastAudioTs = -1;
@@ -65,73 +67,80 @@ internal static class VideoAnnotationExporter
                 long lastKeptVideoTs = 0;
                 var pendingAudio = new List<(byte[] Pcm, long Ts, long Dur)>();
 
-                while (true)
+                try
                 {
-                    token.ThrowIfCancellationRequested();
-                    var sample = reader.ReadNext();
-                    if (sample.Kind == DecodedSampleKind.EndOfStream)
-                        break;
-
-                    if (sample.Timestamp100Ns < trimStart100Ns)
-                        continue;
-                    if (sample.Timestamp100Ns > trimEnd100Ns + defaultDur)
+                    while (true)
                     {
-                        if (sample.Kind == DecodedSampleKind.Video)
+                        token.ThrowIfCancellationRequested();
+                        var sample = reader.ReadNext(ref reusableVideoFrame);
+                        if (sample.Kind == DecodedSampleKind.EndOfStream)
                             break;
-                        continue;
-                    }
 
-                    long rebasedTs = Math.Max(0, sample.Timestamp100Ns - trimStart100Ns);
-
-                    if (sample.Kind == DecodedSampleKind.Video && sample.VideoFrame != null)
-                    {
-                        var frame = sample.VideoFrame;
-                        if (writer == null)
+                        if (sample.Timestamp100Ns < trimStart100Ns)
+                            continue;
+                        if (sample.Timestamp100Ns > trimEnd100Ns + defaultDur)
                         {
-                            // Lazily create writer AFTER first decoded frame so post-CURRENTMEDIATYPECHANGED dimensions match.
-                            outWidth = Math.Max(16, frame.Width & ~1);
-                            outHeight = Math.Max(16, frame.Height & ~1);
-                            writer = new Mp4SinkWriter(outputPath, outWidth, outHeight, fps, enableAudio: reader.HasAudio);
-                            if (writer.HasAudio && pendingAudio.Count > 0)
-                            {
-                                foreach (var (pcm, ats, adur) in pendingAudio)
-                                    writer.WriteAudioPcm(pcm, ats, adur);
-                            }
-                            pendingAudio.Clear();
+                            if (sample.Kind == DecodedSampleKind.Video)
+                                break;
+                            continue;
                         }
 
-                        double timeSec = sample.Timestamp100Ns / 10_000_000.0;
-                        ApplyAnnotations(frame, track, timeSec, uiDispatcher, ref cachedOverlayKey, ref cachedOverlay, token);
+                        long rebasedTs = Math.Max(0, sample.Timestamp100Ns - trimStart100Ns);
 
-                        if (rebasedTs <= lastVideoTs)
-                            rebasedTs = lastVideoTs + 10_000;
-                        lastVideoTs = rebasedTs;
+                        if (sample.Kind == DecodedSampleKind.Video && sample.VideoFrame != null)
+                        {
+                            var frame = sample.VideoFrame;
+                            if (writer == null)
+                            {
+                                // Lazily create writer AFTER first decoded frame so post-CURRENTMEDIATYPECHANGED dimensions match.
+                                outWidth = Math.Max(16, frame.Width & ~1);
+                                outHeight = Math.Max(16, frame.Height & ~1);
+                                writer = new Mp4SinkWriter(outputPath, outWidth, outHeight, fps, enableAudio: reader.HasAudio);
+                                if (writer.HasAudio && pendingAudio.Count > 0)
+                                {
+                                    foreach (var (pcm, ats, adur) in pendingAudio)
+                                        writer.WriteAudioPcm(pcm, ats, adur);
+                                }
+                                pendingAudio.Clear();
+                            }
 
-                        if (firstKeptVideoTs < 0)
-                            firstKeptVideoTs = sample.Timestamp100Ns;
-                        lastKeptVideoTs = sample.Timestamp100Ns;
+                            double timeSec = sample.Timestamp100Ns / 10_000_000.0;
+                            ApplyAnnotations(frame, track, timeSec, uiDispatcher, ref cachedOverlayKey, ref cachedOverlay, ref reusableRtb, token);
 
-                        long dur = sample.Duration100Ns > 0 ? sample.Duration100Ns : defaultDur;
-                        writer.WriteVideoFrame(frame, rebasedTs, dur);
-                        framesWritten++;
+                            if (rebasedTs <= lastVideoTs)
+                                rebasedTs = lastVideoTs + 10_000;
+                            lastVideoTs = rebasedTs;
 
-                        double pct = Math.Clamp((timeSec - track.TrimStartSeconds) / spanSec, 0, 0.98);
-                        progress?.Report(pct);
+                            if (firstKeptVideoTs < 0)
+                                firstKeptVideoTs = sample.Timestamp100Ns;
+                            lastKeptVideoTs = sample.Timestamp100Ns;
+
+                            long dur = sample.Duration100Ns > 0 ? sample.Duration100Ns : defaultDur;
+                            writer.WriteVideoFrame(frame, rebasedTs, dur);
+                            framesWritten++;
+
+                            double pct = Math.Clamp((timeSec - track.TrimStartSeconds) / spanSec, 0, 0.98);
+                            progress?.Report(pct);
+                        }
+                        else if (sample.Kind == DecodedSampleKind.Audio && sample.AudioPcm != null && reader.HasAudio)
+                        {
+                            if (rebasedTs <= lastAudioTs)
+                                rebasedTs = lastAudioTs + 10_000;
+                            lastAudioTs = rebasedTs;
+                            long dur = sample.Duration100Ns > 0
+                                ? sample.Duration100Ns
+                                : (long)Math.Round(sample.AudioPcm.Length / (double)AudioMixer.BytesPerSecond * 10_000_000.0);
+                            long clampedDur = Math.Max(10_000, dur);
+                            if (writer == null)
+                                pendingAudio.Add((sample.AudioPcm, rebasedTs, clampedDur));
+                            else if (writer.HasAudio)
+                                writer.WriteAudioPcm(sample.AudioPcm, rebasedTs, clampedDur);
+                        }
                     }
-                    else if (sample.Kind == DecodedSampleKind.Audio && sample.AudioPcm != null && reader.HasAudio)
-                    {
-                        if (rebasedTs <= lastAudioTs)
-                            rebasedTs = lastAudioTs + 10_000;
-                        lastAudioTs = rebasedTs;
-                        long dur = sample.Duration100Ns > 0
-                            ? sample.Duration100Ns
-                            : (long)Math.Round(sample.AudioPcm.Length / (double)AudioMixer.BytesPerSecond * 10_000_000.0);
-                        long clampedDur = Math.Max(10_000, dur);
-                        if (writer == null)
-                            pendingAudio.Add((sample.AudioPcm, rebasedTs, clampedDur));
-                        else if (writer.HasAudio)
-                            writer.WriteAudioPcm(sample.AudioPcm, rebasedTs, clampedDur);
-                    }
+                }
+                finally
+                {
+                    ClearReusableRtb(uiDispatcher, ref reusableRtb);
                 }
 
                 if (writer == null || framesWritten == 0)
@@ -181,54 +190,76 @@ internal static class VideoAnnotationExporter
     {
         return Task.Run(() =>
         {
+            RenderTargetBitmap? reusableRtb = null;
             try
             {
-                // Decode & composite GIF frames on background thread (no UI-thread stall).
-                var decodedFrames = DecodeGifFrames(source.FilePath);
-                if (decodedFrames.Count == 0)
-                    throw new InvalidOperationException("Could not decode source GIF frames.");
-
-                int width = decodedFrames[0].Frame.Width;
-                int height = decodedFrames[0].Frame.Height;
-
                 long cachedOverlayKey = 0;
                 byte[]? cachedOverlay = null;
+                PixelBuffer? scratch = null;
+                PixelBuffer? firstFrameCopy = null;
+                int firstDelayMs = 80;
+                int width = 0;
+                int height = 0;
                 int written = 0;
                 double keptSeconds = 0;
+                double t = 0;
 
-                using (var stream = File.Create(outputPath))
-                using (var encoder = new GifEncoder(stream, width, height, leaveOpen: false))
+                FileStream? stream = null;
+                GifEncoder? encoder = null;
+                try
                 {
-                    double t = 0;
-                    for (int i = 0; i < decodedFrames.Count; i++)
+                    // Stream GIF frames using a single persistent canvas (avoids materializing hundreds of full frames in RAM).
+                    foreach (var (canvas, delayMs, index, total) in StreamGifFrames(source.FilePath))
                     {
                         token.ThrowIfCancellationRequested();
-                        var (frame, delayMs) = decodedFrames[i];
-                        double delaySec = Math.Max(0.02, delayMs / 1000.0);
+                        if (encoder == null)
+                        {
+                            width = canvas.Width;
+                            height = canvas.Height;
+                            stream = File.Create(outputPath);
+                            encoder = new GifEncoder(stream, width, height, leaveOpen: false);
+                            scratch = new PixelBuffer(width, height);
+                        }
 
+                        if (index == 0)
+                        {
+                            firstFrameCopy = canvas.Clone();
+                            firstDelayMs = delayMs;
+                        }
+
+                        double delaySec = Math.Max(0.02, delayMs / 1000.0);
                         if (t + delaySec >= track.TrimStartSeconds && t <= track.TrimEndSeconds)
                         {
-                            var copy = frame.Clone();
-                            ApplyAnnotations(copy, track, t, uiDispatcher, ref cachedOverlayKey, ref cachedOverlay, token);
-                            encoder.AddFrame(copy, delayMs);
+                            Buffer.BlockCopy(canvas.Pixels, 0, scratch!.Pixels, 0, canvas.Pixels.Length);
+                            ApplyAnnotations(scratch, track, t, uiDispatcher, ref cachedOverlayKey, ref cachedOverlay, ref reusableRtb, token);
+                            encoder.AddFrame(scratch, delayMs);
                             written++;
                             keptSeconds += delaySec;
                         }
 
                         t += delaySec;
-                        progress?.Report(Math.Clamp((i + 1) / (double)decodedFrames.Count, 0, 0.98));
+                        progress?.Report(Math.Clamp((index + 1) / (double)Math.Max(1, total), 0, 0.98));
                     }
 
-                    if (written == 0)
+                    if (encoder == null || width <= 0 || height <= 0)
+                        throw new InvalidOperationException("Could not decode source GIF frames.");
+
+                    if (written == 0 && firstFrameCopy != null)
                     {
-                        var fallback = decodedFrames[0].Frame.Clone();
-                        ApplyAnnotations(fallback, track, track.TrimStartSeconds, uiDispatcher, ref cachedOverlayKey, ref cachedOverlay, token);
-                        encoder.AddFrame(fallback, decodedFrames[0].DelayMs);
+                        ApplyAnnotations(firstFrameCopy, track, track.TrimStartSeconds, uiDispatcher, ref cachedOverlayKey, ref cachedOverlay, ref reusableRtb, token);
+                        encoder.AddFrame(firstFrameCopy, firstDelayMs);
                         written = 1;
-                        keptSeconds = decodedFrames[0].DelayMs / 1000.0;
+                        keptSeconds = firstDelayMs / 1000.0;
                     }
 
                     encoder.Finish();
+                }
+                finally
+                {
+                    encoder?.Dispose();
+                    if (encoder == null)
+                        stream?.Dispose();
+                    ClearReusableRtb(uiDispatcher, ref reusableRtb);
                 }
 
                 progress?.Report(1.0);
@@ -251,16 +282,17 @@ internal static class VideoAnnotationExporter
     }
 
     /// <summary>
-    /// Decodes a GIF89a file into full-canvas composited BGRA32 frames, honoring logical screen size,
-    /// sub-frame Left/Top offsets, alpha transparency (delta frames), and GIF disposal methods.
+    /// Streams a GIF89a file one frame at a time into a single reused full-canvas BGRA32 buffer,
+    /// honoring logical screen size, sub-frame Left/Top offsets, alpha transparency, and disposal methods.
+    /// Callers must copy pixels if retaining a frame beyond the current iteration.
     /// </summary>
-    public static List<(PixelBuffer Frame, int DelayMs)> DecodeGifFrames(string path)
+    public static IEnumerable<(PixelBuffer Canvas, int DelayMs, int FrameIndex, int TotalFrames)> StreamGifFrames(string path)
     {
-        var result = new List<(PixelBuffer, int)>();
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
         var decoder = new GifBitmapDecoder(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
-        if (decoder.Frames.Count == 0)
-            return result;
+        int total = decoder.Frames.Count;
+        if (total == 0)
+            yield break;
 
         int canvasW = decoder.Frames[0].PixelWidth;
         int canvasH = decoder.Frames[0].PixelHeight;
@@ -274,9 +306,12 @@ internal static class VideoAnnotationExporter
 
         var canvas = new PixelBuffer(canvasW, canvasH);
         canvas.Fill(0, 0, 0, 255);
+        byte[]? previousCanvasPixels = null;
+        byte[]? subPixels = null;
 
-        foreach (var frame in decoder.Frames)
+        for (int idx = 0; idx < total; idx++)
         {
+            var frame = decoder.Frames[idx];
             int delayMs = 80;
             int left = 0;
             int top = 0;
@@ -291,7 +326,11 @@ internal static class VideoAnnotationExporter
                 TryGetMetaInt(meta, "/grctlext/Disposal", out disposal);
             }
 
-            PixelBuffer? previousCanvas = disposal == 3 ? canvas.Clone() : null;
+            if (disposal == 3)
+            {
+                previousCanvasPixels ??= new byte[canvas.Pixels.Length];
+                Buffer.BlockCopy(canvas.Pixels, 0, previousCanvasPixels, 0, canvas.Pixels.Length);
+            }
 
             BitmapSource bgra = frame.Format == PixelFormats.Bgra32
                 ? frame
@@ -299,7 +338,9 @@ internal static class VideoAnnotationExporter
 
             int fw = bgra.PixelWidth;
             int fh = bgra.PixelHeight;
-            var subPixels = new byte[fw * fh * 4];
+            int subLen = fw * fh * 4;
+            if (subPixels == null || subPixels.Length < subLen)
+                subPixels = new byte[subLen];
             bgra.CopyPixels(subPixels, fw * 4, 0);
 
             // Composite non-transparent pixels onto the persistent logical canvas
@@ -338,16 +379,14 @@ internal static class VideoAnnotationExporter
                 }
             }
 
-            result.Add((canvas.Clone(), delayMs));
+            yield return (canvas, delayMs, idx, total);
 
             // Apply GIF disposal method for next frame
             if (disposal == 2)
                 canvas.FillRect(left, top, fw, fh, 0, 0, 0, 255);
-            else if (disposal == 3 && previousCanvas != null)
-                Buffer.BlockCopy(previousCanvas.Pixels, 0, canvas.Pixels, 0, canvas.Pixels.Length);
+            else if (disposal == 3 && previousCanvasPixels != null)
+                Buffer.BlockCopy(previousCanvasPixels, 0, canvas.Pixels, 0, canvas.Pixels.Length);
         }
-
-        return result;
     }
 
     private static bool TryGetMetaInt(BitmapMetadata meta, string query, out int value)
@@ -377,6 +416,22 @@ internal static class VideoAnnotationExporter
         catch { /* ignore */ }
     }
 
+    private static void ClearReusableRtb(Dispatcher uiDispatcher, ref RenderTargetBitmap? reusableRtb)
+    {
+        var rtb = reusableRtb;
+        reusableRtb = null;
+        if (rtb == null)
+            return;
+        try
+        {
+            if (uiDispatcher.CheckAccess())
+                rtb.Clear();
+            else
+                uiDispatcher.BeginInvoke(new Action(rtb.Clear));
+        }
+        catch { /* dispatcher shutting down */ }
+    }
+
     private static void ApplyAnnotations(
         PixelBuffer frame,
         VideoAnnotationTrack track,
@@ -384,6 +439,7 @@ internal static class VideoAnnotationExporter
         Dispatcher uiDispatcher,
         ref long cachedKey,
         ref byte[]? cachedOverlay,
+        ref RenderTargetBitmap? reusableRtb,
         CancellationToken token)
     {
         var active = track.ActiveAt(timeSec);
@@ -413,14 +469,25 @@ internal static class VideoAnnotationExporter
         {
             int w = frame.Width;
             int h = frame.Height;
-            cachedOverlay = uiDispatcher.Invoke(() => RenderOverlayLayer(w, h, active), DispatcherPriority.Normal, token);
+            byte[] buf = cachedOverlay != null && cachedOverlay.Length == w * h * 4
+                ? cachedOverlay
+                : new byte[w * h * 4];
+            var rtbRef = reusableRtb;
+            rtbRef = uiDispatcher.Invoke(() => RenderOverlayLayer(w, h, active, rtbRef, buf), DispatcherPriority.Normal, token);
+            reusableRtb = rtbRef;
+            cachedOverlay = buf;
             cachedKey = key;
         }
 
         BlendPremultipliedOver(frame.Pixels, cachedOverlay);
     }
 
-    private static byte[] RenderOverlayLayer(int width, int height, IReadOnlyList<(Annotation Annotation, double Opacity)> active)
+    private static RenderTargetBitmap RenderOverlayLayer(
+        int width,
+        int height,
+        IReadOnlyList<(Annotation Annotation, double Opacity)> active,
+        RenderTargetBitmap? reusableRtb,
+        byte[] destBuffer)
     {
         var visual = new DrawingVisual();
         using (var dc = visual.RenderOpen())
@@ -468,11 +535,18 @@ internal static class VideoAnnotationExporter
             }
         }
 
-        var target = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
-        target.Render(visual);
-        var pixels = new byte[width * height * 4];
-        target.CopyPixels(pixels, width * 4, 0);
-        return pixels;
+        if (reusableRtb == null || reusableRtb.PixelWidth != width || reusableRtb.PixelHeight != height)
+        {
+            reusableRtb?.Clear();
+            reusableRtb = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+        }
+        else
+        {
+            reusableRtb.Clear();
+        }
+        reusableRtb.Render(visual);
+        reusableRtb.CopyPixels(destBuffer, width * 4, 0);
+        return reusableRtb;
     }
 
     internal static void BlendPremultipliedOver(byte[] dest, byte[] src)

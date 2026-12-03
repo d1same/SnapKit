@@ -19,24 +19,26 @@ internal static class ImageFile
 
         try
         {
-            var bgra = new FormatConvertedBitmap(image, PixelFormats.Bgra32, null, 0);
+            BitmapSource bgra = image.Format == PixelFormats.Bgra32
+                ? image
+                : new FormatConvertedBitmap(image, PixelFormats.Bgra32, null, 0);
             int width = bgra.PixelWidth;
             int height = bgra.PixelHeight;
             int stride = width * 4;
             var pixels = new byte[stride * height];
             bgra.CopyPixels(pixels, stride, 0);
 
-            byte[] pngBytes;
-            using (var png = new MemoryStream())
-            {
-                var encoder = new PngBitmapEncoder();
-                encoder.Frames.Add(BitmapFrame.Create(image));
-                encoder.Save(png);
-                pngBytes = png.ToArray();
-            }
-
             byte[] dib = DibImage.FromTopDownBgra(pixels, width, height, stride);
-            return SetClipboard(dib, pngBytes);
+
+            using var png = new MemoryStream(Math.Min(256 * 1024, Math.Max(4096, width * height / 8)));
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(image));
+            encoder.Save(png);
+            ArraySegment<byte> pngSpan = png.TryGetBuffer(out var seg)
+                ? seg
+                : new ArraySegment<byte>(png.ToArray());
+
+            return SetClipboard(dib, pngSpan);
         }
         finally
         {
@@ -51,11 +53,11 @@ internal static class ImageFile
     /// for a moment. OpenClipboard then returns CLIPBRD_E_CANT_OPEN. Wait and pump so that
     /// program can let go, then try again. A hard sleep on this thread keeps the lock.
     /// </summary>
-    private static bool SetClipboard(byte[] dib, byte[] png)
+    private static bool SetClipboard(byte[] dib, ArraySegment<byte> png)
     {
         uint pngFormat = RegisterClipboardFormat("PNG");
-        IntPtr dibMem = Alloc(dib);
-        IntPtr pngMem = pngFormat == 0 ? IntPtr.Zero : Alloc(png);
+        IntPtr dibMem = Alloc(dib, 0, dib.Length);
+        IntPtr pngMem = pngFormat == 0 || png.Array == null ? IntPtr.Zero : Alloc(png.Array, png.Offset, png.Count);
         if (dibMem == IntPtr.Zero)
         {
             Free(pngMem);
@@ -98,9 +100,9 @@ internal static class ImageFile
         return false;
     }
 
-    private static IntPtr Alloc(byte[] bytes)
+    private static IntPtr Alloc(byte[] bytes, int offset, int count)
     {
-        IntPtr handle = GlobalAlloc(GmemMoveable, (nuint)bytes.Length);
+        IntPtr handle = GlobalAlloc(GmemMoveable, (nuint)count);
         if (handle == IntPtr.Zero)
             return IntPtr.Zero;
         IntPtr locked = GlobalLock(handle);
@@ -110,7 +112,7 @@ internal static class ImageFile
             return IntPtr.Zero;
         }
 
-        Marshal.Copy(bytes, 0, locked, bytes.Length);
+        Marshal.Copy(bytes, offset, locked, count);
         GlobalUnlock(handle);
         return handle;
     }

@@ -33,6 +33,15 @@ internal sealed class TrayHost : IDisposable
         _state = state;
         _menu = CreatePopupMenu();
         _menu.Opening += (_, _) => RebuildDynamicItems();
+        _menu.Closed += (_, _) =>
+        {
+            // Release recent submenu items after any click handler runs so closed menu items never retain captures.
+            RunOnWpf(() =>
+            {
+                if (!_disposed && !_menu.Visible)
+                    ClearRecentDropdownItems();
+            });
+        };
 
         // Capture
         _areaItem = Add("Capture area", () => state.Coordinator.Start(CaptureAction.Area));
@@ -285,12 +294,7 @@ internal sealed class TrayHost : IDisposable
         _combineItem.Text = "Combine shots…";
         _combineItem.Enabled = count >= 2;
 
-        for (int i = _recent.DropDownItems.Count - 1; i >= 0; i--)
-        {
-            var old = _recent.DropDownItems[i];
-            _recent.DropDownItems.RemoveAt(i);
-            old.Dispose();
-        }
+        ClearRecentDropdownItems();
         if (count == 0)
         {
             _recent.DropDownItems.Add(Item("Nothing captured yet", () => { }, withDisabled: true));
@@ -298,13 +302,32 @@ internal sealed class TrayHost : IDisposable
         }
         foreach (var capture in _state.Recent.Items)
         {
-            var item = capture;
-            _recent.DropDownItems.Add(Item(item.Label, () => RunOnWpf(() => EditorWindow.Open(item.Image, item, _state))));
+            Guid captureId = capture.Id;
+            _recent.DropDownItems.Add(Item(capture.Label, () => RunOnWpf(() =>
+            {
+                var found = _state.Recent.Find(captureId);
+                if (found != null)
+                    EditorWindow.Open(found.DecodePixelBuffer(), found, _state);
+            })));
         }
         _recent.DropDownItems.Add(new ToolStripSeparator());
         if (count >= 2)
             _recent.DropDownItems.Add(Item("Combine shots (Before / After)…", () => RunOnWpf(() => CombineShotsWindow.Launch(_state))));
-        _recent.DropDownItems.Add(Item("Clear recent list", () => _state.Recent.Clear()));
+        _recent.DropDownItems.Add(Item("Clear recent list", () =>
+        {
+            _state.Recent.Clear();
+            ClearRecentDropdownItems();
+        }));
+    }
+
+    private void ClearRecentDropdownItems()
+    {
+        for (int i = _recent.DropDownItems.Count - 1; i >= 0; i--)
+        {
+            var old = _recent.DropDownItems[i];
+            _recent.DropDownItems.RemoveAt(i);
+            old.Dispose();
+        }
     }
 
     private void ApplyShortcut(ToolStripMenuItem item, CaptureAction action)

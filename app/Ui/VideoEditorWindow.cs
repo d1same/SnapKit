@@ -37,7 +37,7 @@ internal sealed class VideoEditorWindow : Window
     private readonly AppState _state;
     private readonly VideoAnnotationTrack _track;
     private readonly DispatcherTimer _playbackTimer;
-    private readonly List<(PixelBuffer Frame, int DelayMs, BitmapSource Source)> _gifFrames = new();
+    private readonly List<(int DelayMs, BitmapSource Source)> _gifFrames = new();
     private readonly List<double> _gifFrameStarts = new();
 
     private readonly MediaElement? _media;
@@ -546,8 +546,12 @@ internal sealed class VideoEditorWindow : Window
             {
                 _media?.Stop();
                 _media?.Close();
+                if (_media != null)
+                    _media.Source = null;
             }
             catch { /* ignore */ }
+            Content = null;
+            MemoryTrimmer.ScheduleIdleTrim();
         };
 
         RefreshUi();
@@ -1483,13 +1487,20 @@ internal sealed class VideoEditorWindow : Window
     {
         try
         {
-            var decoded = VideoAnnotationExporter.DecodeGifFrames(path);
+            const int maxPreviewWidth = 960;
             double acc = 0;
-            foreach (var (frame, delayMs) in decoded)
+            foreach (var (canvas, delayMs, _, _) in VideoAnnotationExporter.StreamGifFrames(path))
             {
-                var bmp = BitmapSource.Create(frame.Width, frame.Height, 96, 96, PixelFormats.Bgra32, null, frame.Pixels, frame.Stride);
-                bmp.Freeze();
-                _gifFrames.Add((frame, delayMs, bmp));
+                PixelBuffer preview = canvas;
+                if (canvas.Width > maxPreviewWidth)
+                {
+                    double scale = maxPreviewWidth / (double)canvas.Width;
+                    int pw = maxPreviewWidth;
+                    int ph = Math.Max(1, (int)Math.Round(canvas.Height * scale));
+                    preview = canvas.Resize(pw, ph);
+                }
+                var bmp = BitmapConvert.ToBitmapSource(preview, clonePixels: ReferenceEquals(preview, canvas));
+                _gifFrames.Add((delayMs, bmp));
                 acc += Math.Max(0.02, delayMs / 1000.0);
                 _gifFrameStarts.Add(acc);
             }

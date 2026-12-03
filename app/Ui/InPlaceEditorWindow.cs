@@ -214,6 +214,8 @@ internal sealed class InPlaceEditorWindow : Window
             {
                 try { _session.Remember(); } catch { /* render can fail on a huge image */ }
             }
+            Content = null;
+            MemoryTrimmer.ScheduleIdleTrim();
         };
     }
 

@@ -48,6 +48,7 @@ internal static class ShotRenderer
             layer.Render(visual);
             var marks = new byte[width * height * 4];
             layer.CopyPixels(marks, width * 4, 0);
+            layer.Clear();
             BlendOver(pixels, marks);
         }
 
@@ -135,9 +136,7 @@ internal static class ShotRenderer
 
         var target = new RenderTargetBitmap(metrics.TotalWidth, totalH, 96, 96, PixelFormats.Pbgra32);
         target.Render(visual);
-        var converted = new FormatConvertedBitmap(target, PixelFormats.Bgra32, null, 0);
-        converted.Freeze();
-        return converted;
+        return BitmapConvert.DetachRenderTarget(target);
     }
 
     private static BitmapSource ApplyStampFooter(BitmapSource shot, string stamp)
@@ -170,9 +169,7 @@ internal static class ShotRenderer
 
         var target = new RenderTargetBitmap(w, totalH, 96, 96, PixelFormats.Pbgra32);
         target.Render(visual);
-        var converted = new FormatConvertedBitmap(target, PixelFormats.Bgra32, null, 0);
-        converted.Freeze();
-        return converted;
+        return BitmapConvert.DetachRenderTarget(target);
     }
 
     private static void DrawSoftShadow(DrawingContext dc, Rect rect, double radius, Color baseColor, double maxOpacity)

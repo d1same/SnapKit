@@ -223,6 +223,10 @@ internal static class Palette
     {
         var c = Rgb(hex, alpha);
         uint key = ((uint)c.A << 24) | ((uint)c.R << 16) | ((uint)c.G << 8) | c.B;
+        if (BrushCache.TryGetValue(key, out var existing))
+            return existing;
+        if (BrushCache.Count >= 512)
+            BrushCache.Clear();
         return BrushCache.GetOrAdd(key, _ => Freeze(c.R, c.G, c.B, c.A));
     }
 }

@@ -13,6 +13,7 @@ internal sealed class EditorWindow : Window
     private readonly EditorSession _session;
     private readonly ShotSurface _surface;
     private readonly Border _backdropFrame;
+    private readonly Border _shotShadow;
     private readonly Border _shotCard;
     private readonly ToolbarView _toolbar;
     private readonly ScrollViewer _scroller;
@@ -47,16 +48,26 @@ internal sealed class EditorWindow : Window
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
 
         _surface = new ShotSurface(session.Document);
+        // Keep DropShadowEffect on an empty opaque sibling behind _shotCard so WPF never
+        // allocates a huge offscreen shader surface for 4K / 20,000px scrolling screenshots.
+        _shotShadow = new Border
+        {
+            Background = Palette.Bg,
+            Visibility = Visibility.Collapsed,
+            IsHitTestVisible = false,
+            SnapsToDevicePixels = true
+        };
         _shotCard = new Border
         {
             Child = _surface,
             ClipToBounds = true,
             SnapsToDevicePixels = true
         };
+        var shotHost = new Grid { Children = { _shotShadow, _shotCard } };
         _backdropFrame = new Border
         {
             Padding = new Thickness(16),
-            Child = _shotCard,
+            Child = shotHost,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
             SnapsToDevicePixels = true
@@ -126,18 +137,20 @@ internal sealed class EditorWindow : Window
             {
                 try { _session.Remember(); } catch { /* keep the earlier copy */ }
             }
+            Content = null;
+            MemoryTrimmer.ScheduleIdleTrim();
         };
     }
 
     public static EditorWindow OpenNew(PixelBuffer image, AppState state)
     {
-        var recent = state.Recent.Add(image.Clone());
+        var recent = state.Recent.Add(image);
         return Open(image, recent, state);
     }
 
     public static EditorWindow Open(PixelBuffer image, RecentCapture recent, AppState state)
     {
-        var doc = new ShotDocument(image.Clone(), backdrop: state.Settings.LastBackdrop, showStamp: state.Settings.ShowTicketStamp);
+        var doc = new ShotDocument(image, backdrop: state.Settings.LastBackdrop, showStamp: state.Settings.ShowTicketStamp);
         var window = new EditorWindow(new EditorSession(doc, recent, state));
         window.Show();
         return window;
@@ -249,7 +262,8 @@ internal sealed class EditorWindow : Window
             _backdropFrame.CornerRadius = new CornerRadius(0);
             _shotCard.CornerRadius = new CornerRadius(0);
             _shotCard.BorderThickness = new Thickness(0);
-            _shotCard.Effect = null;
+            _shotShadow.Visibility = Visibility.Collapsed;
+            _shotShadow.Effect = null;
             return;
         }
 
@@ -263,10 +277,13 @@ internal sealed class EditorWindow : Window
             metrics.PadX / scale,
             metrics.PadBottom / scale);
         _backdropFrame.CornerRadius = new CornerRadius(6);
-        _shotCard.CornerRadius = new CornerRadius(metrics.CornerRadius / scale);
+        var radius = new CornerRadius(metrics.CornerRadius / scale);
+        _shotCard.CornerRadius = radius;
         _shotCard.BorderBrush = border;
         _shotCard.BorderThickness = new Thickness(1);
-        _shotCard.Effect = preset == BackdropPreset.Clean ? CleanBackdropShadow : DarkBackdropShadow;
+        _shotShadow.CornerRadius = radius;
+        _shotShadow.Effect = preset == BackdropPreset.Clean ? CleanBackdropShadow : DarkBackdropShadow;
+        _shotShadow.Visibility = Visibility.Visible;
     }
 
     private double CurrentDpi()

@@ -10,6 +10,22 @@ namespace SnapKit;
 
 internal sealed class PinnedWindow : Window
 {
+    private static readonly System.Windows.Media.Effects.DropShadowEffect DarkPinShadow = FreezePinShadow(0.5);
+    private static readonly System.Windows.Media.Effects.DropShadowEffect LightPinShadow = FreezePinShadow(0.28);
+
+    private static System.Windows.Media.Effects.DropShadowEffect FreezePinShadow(double opacity)
+    {
+        var shadow = new System.Windows.Media.Effects.DropShadowEffect
+        {
+            BlurRadius = 16,
+            Opacity = opacity,
+            ShadowDepth = 3,
+            Color = Colors.Black
+        };
+        shadow.Freeze();
+        return shadow;
+    }
+
     private readonly BitmapSource _image;
     private readonly AppState? _state;
     private readonly double _defaultWidth;
@@ -137,21 +153,29 @@ internal sealed class PinnedWindow : Window
             _hoverBar.IsHitTestVisible = false;
         };
 
-        Content = new Border
+        // Place DropShadowEffect on a lightweight sibling backdrop behind the image instead of
+        // wrapping the full screenshot pixels through a GPU offscreen shader surface.
+        var shadowPlate = new Border
+        {
+            Background = Palette.Bg,
+            CornerRadius = new CornerRadius(9),
+            IsHitTestVisible = false,
+            SnapsToDevicePixels = true,
+            Effect = Palette.IsLight ? LightPinShadow : DarkPinShadow
+        };
+        var frame = new Border
         {
             Background = Palette.Bg,
             BorderBrush = Palette.LineStrong,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(9),
             ClipToBounds = true,
-            Child = root,
-            Effect = new System.Windows.Media.Effects.DropShadowEffect
-            {
-                BlurRadius = 18,
-                Opacity = Palette.IsLight ? 0.28 : 0.5,
-                ShadowDepth = 3,
-                Color = Colors.Black
-            }
+            Child = root
+        };
+        Content = new Grid
+        {
+            Margin = new Thickness(12),
+            Children = { shadowPlate, frame }
         };
 
         var monitor = MonitorQuery.UnderCursor();
@@ -165,7 +189,13 @@ internal sealed class PinnedWindow : Window
         _defaultHeight = Math.Max(56, height * scale);
         Width = _defaultWidth;
         Height = _defaultHeight;
-        Closed += (_, _) => _toastTimer.Stop();
+        Closed += (_, _) =>
+        {
+            _toastTimer.Stop();
+            picture.Source = null;
+            Content = null;
+            MemoryTrimmer.ScheduleIdleTrim();
+        };
 
         MouseLeftButtonDown += (_, e) =>
         {

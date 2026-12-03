@@ -99,7 +99,6 @@ internal sealed class WasapiCapture : IDisposable
             if (hr < 0)
             {
                 error = loopback ? "System audio loopback unavailable." : "Microphone capture unavailable.";
-                ReleaseCom(client);
                 return null;
             }
 
@@ -108,7 +107,6 @@ internal sealed class WasapiCapture : IDisposable
             if (hr < 0 || captureObj == null)
             {
                 error = "Could not acquire WASAPI capture service.";
-                ReleaseCom(client);
                 return null;
             }
             capture = (IAudioCaptureClient)captureObj;
@@ -122,16 +120,16 @@ internal sealed class WasapiCapture : IDisposable
         catch (Exception ex)
         {
             error = ex.Message;
-            ReleaseCom(captureObj);
-            ReleaseCom(capture);
-            ReleaseCom(clientObj);
-            ReleaseCom(client);
             return null;
         }
         finally
         {
             if (formatPtr != IntPtr.Zero)
                 Marshal.FreeHGlobal(formatPtr);
+            ReleaseCom(captureObj);
+            ReleaseCom(capture);
+            ReleaseCom(clientObj);
+            ReleaseCom(client);
             ReleaseCom(device);
             ReleaseCom(enumerator);
         }

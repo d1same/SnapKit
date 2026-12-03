@@ -104,7 +104,10 @@ internal sealed class OverlaySession
         foreach (var window in _windows)
         {
             if (window.Shot.Monitor.Handle == activeMonitor.Handle)
+            {
                 window.Visibility = Visibility.Hidden;
+                window.ReleaseBackdropTextures();
+            }
         }
     }
 
@@ -139,6 +142,7 @@ internal sealed class OverlaySession
         Finished = null;
         Dismissed = null;
         FocusEditor = null;
+        MemoryTrimmer.ScheduleIdleTrim();
     }
 
     public void FocusUnderCursor()
@@ -425,6 +429,12 @@ internal sealed class OverlayWindow : Window
     }
 
     public MonitorShot Shot { get; }
+
+    public void ReleaseBackdropTextures()
+    {
+        _image.Source = null;
+        _loupeBrush.ImageSource = null;
+    }
 
     private static Rectangle DimBar() => new()
     {

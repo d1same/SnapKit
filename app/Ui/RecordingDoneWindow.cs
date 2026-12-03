@@ -135,6 +135,7 @@ internal sealed class RecordingDoneWindow : Window
             }
         };
         SourceInitialized += (_, _) => WindowChrome.UseDarkTitle(this);
+        Closed += (_, _) => MemoryTrimmer.ScheduleIdleTrim();
     }
 
     private void OpenEditor()

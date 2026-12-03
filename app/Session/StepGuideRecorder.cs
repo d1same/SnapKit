@@ -176,7 +176,11 @@ internal sealed class StepGuideRecorder : Window
             PositionTopCenter();
             InstallHook();
         };
-        Closed += (_, _) => UninstallHook();
+        Closed += (_, _) =>
+        {
+            UninstallHook();
+            MemoryTrimmer.ScheduleIdleTrim();
+        };
     }
 
     public static void Launch(AppState state)

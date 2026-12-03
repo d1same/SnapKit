@@ -19,6 +19,7 @@ internal static class OcrFlow
         try
         {
             snapshot = image.Clone();
+            snapshot.ForceOpaque();
         }
         catch (Exception ex)
         {
@@ -37,9 +38,8 @@ internal static class OcrFlow
         using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(25));
         try
         {
-            // Pass takeOwnership: false because OcrSelectWindow also needs snapshot intact,
-            // while OcrClient avoids 2 extra WinRT copies internally.
-            var page = await OcrClient.RecognizeAsync(snapshot, timeoutCts.Token, takeOwnership: false);
+            // Snapshot is already opaque and private to this OCR flow; OcrClient only reads (or resizes to a separate buffer).
+            var page = await OcrClient.RecognizeAsync(snapshot, timeoutCts.Token, takeOwnership: true);
             Present(owner, snapshot, page, null, status, closeOnClickAway);
         }
         catch (OperationCanceledException)

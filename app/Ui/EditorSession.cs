@@ -287,7 +287,7 @@ internal sealed class EditorSession : IDisposable
 
     public void Remember()
     {
-        State.Recent.Update(Recent, BitmapConvert.ToPixelBuffer(Render()));
+        State.Recent.Update(Recent, Render());
     }
 
     public void Copy()
@@ -298,7 +298,7 @@ internal sealed class EditorSession : IDisposable
             Flash("Clipboard busy — try Copy again.");
             return;
         }
-        State.Recent.Update(Recent, BitmapConvert.ToPixelBuffer(bitmap));
+        State.Recent.Update(Recent, bitmap);
         Flash("Copied!", copied: true);
         Delivered?.Invoke();
     }
@@ -310,7 +310,7 @@ internal sealed class EditorSession : IDisposable
             var bitmap = Render();
             if (!ImageFile.Save(bitmap, owner))
                 return false;
-            State.Recent.Update(Recent, BitmapConvert.ToPixelBuffer(bitmap));
+            State.Recent.Update(Recent, bitmap);
             Flash("Saved");
             Delivered?.Invoke();
             return true;
@@ -329,7 +329,7 @@ internal sealed class EditorSession : IDisposable
             var bitmap = Render();
             if (!ImageFile.Print(bitmap, owner))
                 return false;
-            State.Recent.Update(Recent, BitmapConvert.ToPixelBuffer(bitmap));
+            State.Recent.Update(Recent, bitmap);
             Flash("Sent to printer!", copied: true);
             return true;
         }
@@ -346,7 +346,7 @@ internal sealed class EditorSession : IDisposable
         {
             var bitmap = Render();
             string path = ImageFile.QuickSave(bitmap, State.Settings.QuickSaveFolder);
-            State.Recent.Update(Recent, BitmapConvert.ToPixelBuffer(bitmap));
+            State.Recent.Update(Recent, bitmap);
             Flash("Saved " + Path.GetFileName(path));
             State.Tray?.Balloon(Brand.Name, "Saved to " + path);
             Delivered?.Invoke();

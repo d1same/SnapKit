@@ -6,9 +6,17 @@ namespace SnapKit;
 internal static class Shutter
 {
     private const uint SndAsync = 0x0001;
-    private static readonly byte[] Wav = Build();
-    private static readonly GCHandle Pin = GCHandle.Alloc(Wav, GCHandleType.Pinned);
-    private static readonly IntPtr PinnedPtr = Pin.AddrOfPinnedObject();
+    // Allocate in the Pinned Object Heap (POH) so we never fragment SOH with a permanent GCHandle pin.
+    private static readonly byte[] Wav = BuildPinned();
+    private static readonly IntPtr PinnedPtr = Marshal.UnsafeAddrOfPinnedArrayElement(Wav, 0);
+
+    private static byte[] BuildPinned()
+    {
+        var raw = Build();
+        var pinned = GC.AllocateArray<byte>(raw.Length, pinned: true);
+        Buffer.BlockCopy(raw, 0, pinned, 0, raw.Length);
+        return pinned;
+    }
 
     [DllImport("winmm.dll")]
     private static extern bool PlaySound(IntPtr sound, IntPtr module, uint flags);

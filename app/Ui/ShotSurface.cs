@@ -230,10 +230,10 @@ internal sealed class ShotSurface : Grid
         if (force || signature != _blurSig || _underlaySource == null)
         {
             _blurSig = signature;
-            var full = Document.ComposeFullSourceUnderlay(out bool isSharedSource);
-            // If ComposeFullSourceUnderlay returned a freshly allocated blurred clone,
-            // we own its byte[] and avoid a second LOH copy.
-            _underlaySource = BitmapConvert.ToBitmapSource(full, clonePixels: isSharedSource);
+            var full = Document.ComposeFullSourceUnderlay(out _);
+            // ShotDocument.Source is never mutated in-place (blurs clone before pixelating),
+            // so we can share its backing array directly without allocating a 30–195 MB LOH clone.
+            _underlaySource = BitmapConvert.ToBitmapSource(full, clonePixels: false);
             _underlayBrush.ImageSource = _underlaySource;
         }
         // Zero-copy GPU UV crop: moving/resizing View allocates 0 bytes and uploads 0 textures.

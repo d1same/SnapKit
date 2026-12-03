@@ -170,6 +170,13 @@ internal sealed class StepGuideWindow : Window
         };
 
         SourceInitialized += (_, _) => WindowChrome.UseDarkTitle(this);
+        Closed += (_, _) =>
+        {
+            _listHost.Children.Clear();
+            _steps.Clear();
+            Content = null;
+            MemoryTrimmer.ScheduleIdleTrim();
+        };
         SetTheme(false);
         RebuildList();
     }
@@ -411,9 +418,7 @@ internal sealed class StepGuideWindow : Window
 
         var rtb = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
         rtb.Render(visual);
-        var converted = new FormatConvertedBitmap(rtb, PixelFormats.Bgra32, null, 0);
-        converted.Freeze();
-        return converted;
+        return BitmapConvert.DetachRenderTarget(rtb);
     }
 
     private BitmapSource RenderCombinedVerticalImage()
@@ -526,9 +531,7 @@ internal sealed class StepGuideWindow : Window
 
         var target = new RenderTargetBitmap(totalW, totalH, 96, 96, PixelFormats.Pbgra32);
         target.Render(visual);
-        var converted = new FormatConvertedBitmap(target, PixelFormats.Bgra32, null, 0);
-        converted.Freeze();
-        return converted;
+        return BitmapConvert.DetachRenderTarget(target);
     }
 
     private List<StepGuideExportItem> BuildHtmlItems()
@@ -553,7 +556,7 @@ internal sealed class StepGuideWindow : Window
         var img = RenderCombinedVerticalImage();
         if (ImageFile.Copy(img))
         {
-            _state.Recent.Add(BitmapConvert.ToPixelBuffer(img));
+            _state.Recent.Add(img);
             _status.Foreground = Palette.Copied;
             _status.Text = "Copied! Paste the full step-by-step guide directly into any ticket or chat.";
         }

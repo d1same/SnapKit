@@ -65,7 +65,7 @@ internal sealed class OcrSelectWindow : Window
 
         _picture = new Image
         {
-            Source = BitmapConvert.ToBitmapSource(image),
+            Source = BitmapConvert.ToBitmapSource(image, clonePixels: false),
             Stretch = Stretch.Fill,
             IsHitTestVisible = false,
             SnapsToDevicePixels = true,
@@ -189,6 +189,17 @@ internal sealed class OcrSelectWindow : Window
 
         PreviewKeyDown += OnKey;
         SourceInitialized += (_, _) => PlaceOnMonitor();
+        Closed += (_, _) =>
+        {
+            _picture.Source = null;
+            _marks.Children.Clear();
+            _guides.Children.Clear();
+            _boxes.Clear();
+            _boxStates.Clear();
+            _selected.Clear();
+            Content = null;
+            MemoryTrimmer.ScheduleIdleTrim();
+        };
     }
 
     private static (Border chip, UIElement icon, TextBlock label) ModeChip(LucideIcon kind, string text, string tip, Action onClick)

@@ -135,7 +135,16 @@ internal sealed class CaptureCoordinator
                         format,
                         () => _activeRecordHud = null);
                     _activeRecordHud = hud;
-                    hud.ShowWithFrame();
+                    try
+                    {
+                        hud.ShowWithFrame();
+                    }
+                    catch
+                    {
+                        _activeRecordHud = null;
+                        try { hud.Close(); } catch { /* ignore */ }
+                        throw;
+                    }
                 }
                 finally
                 {

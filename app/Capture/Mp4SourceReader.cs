@@ -69,6 +69,12 @@ internal sealed class Mp4SourceReader : IDisposable
 
     public DecodedSample ReadNext()
     {
+        PixelBuffer? unused = null;
+        return ReadNext(ref unused);
+    }
+
+    public DecodedSample ReadNext(ref PixelBuffer? reusableVideoBuffer)
+    {
         if (_reader == null)
             return new DecodedSample(DecodedSampleKind.EndOfStream, 0, 0, null, null);
 
@@ -109,7 +115,7 @@ internal sealed class Mp4SourceReader : IDisposable
 
                 if (streamIndex == _videoStream)
                 {
-                    var frame = ExtractVideoFrame(sample);
+                    var frame = ExtractVideoFrame(sample, ref reusableVideoBuffer);
                     if (frame != null)
                         return new DecodedSample(DecodedSampleKind.Video, timestamp, duration, frame, null);
                 }
@@ -245,7 +251,7 @@ internal sealed class Mp4SourceReader : IDisposable
         }
     }
 
-    private PixelBuffer? ExtractVideoFrame(IMFSample sample)
+    private PixelBuffer? ExtractVideoFrame(IMFSample sample, ref PixelBuffer? reusableVideoBuffer)
     {
         if (Width <= 0 || Height <= 0)
             return null;
@@ -268,7 +274,9 @@ internal sealed class Mp4SourceReader : IDisposable
                         return null;
                 }
 
-                var frame = new PixelBuffer(Width, Height);
+                if (reusableVideoBuffer == null || reusableVideoBuffer.Width != Width || reusableVideoBuffer.Height != Height)
+                    reusableVideoBuffer = new PixelBuffer(Width, Height);
+                var frame = reusableVideoBuffer;
                 int rowCopy = Math.Min(Width * 4, absStride);
                 bool bottomUp = _videoStride < 0;
                 for (int y = 0; y < Height; y++)
