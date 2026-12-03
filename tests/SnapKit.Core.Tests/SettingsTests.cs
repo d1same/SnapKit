@@ -92,7 +92,6 @@ public class SettingsTests
         settings.LastStroke = 8;
         settings.LastFontSize = 24;
         settings.LastFillMode = ShapeFillMode.Tint;
-        settings.LastBackdrop = BackdropPreset.Clean;
         settings.QuickSaveFolder = @"C:\Docs\Shots";
         settings.LastArea = new SavedRegion { X = 120, Y = 80, Width = 640, Height = 360 };
 
@@ -106,7 +105,6 @@ public class SettingsTests
             Assert.Equal(8, loaded.LastStroke);
             Assert.Equal(24, loaded.LastFontSize);
             Assert.Equal(ShapeFillMode.Tint, loaded.LastFillMode);
-            Assert.Equal(BackdropPreset.Clean, loaded.LastBackdrop);
             Assert.Equal(@"C:\Docs\Shots", loaded.QuickSaveFolder);
             Assert.NotNull(loaded.LastArea);
             Assert.Equal(640, loaded.LastArea!.Width);

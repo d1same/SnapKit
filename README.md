@@ -16,8 +16,8 @@ Nothing is saved to disk unless you ask. Captures stay in memory.
 - **PR & changelog walkthroughs** — Record a 5-second **GIF** (`Ctrl+Alt+G`) or **MP4** (`Ctrl+Alt+V`) with a `3-2-1` countdown, click highlight rings, live mic meter, and live arrows/blur.
 - **One-click privacy protection** — Press `B` or right-click → **Auto-blur sensitive info** to automatically mask emails, IP addresses, phone numbers, credit cards, API tokens, and labeled passwords offline.
 - **Magnify tiny UI buttons** — Press `M` to drop a circular **2× Magnifier Loupe** so clients see both the full window context and the exact button up close.
-- **Before / After & multi-step replies** — Pick **Combine recent shots…** to stitch 2–6 captures side-by-side or vertically with `Before / After` or `Step 1, 2…` labels.
-- **Audit / SLA proof** — Toggle **Stamp** in the Frame pill to print the local timestamp (and optional ticket # or hostname) cleanly into the footer.
+- **Before / After & multi-step replies** — Pick **Combine shots…** to stitch 2–6 captures side-by-side or vertically with `Before / After` or `Step 1, 2…` labels.
+- **Pin anything on top (with OCR)** — Pin a screenshot or right-click the tray → **Pin clipboard image** to float any reference on top of your work, then press `O` to copy text or Excel tables right off the pin.
 
 ## Download
 
@@ -33,7 +33,7 @@ Install signed MSIX builds directly from the [Microsoft Store](https://apps.micr
 
 ### Option 2: Direct download (GitHub Releases)
 
-Download `SnapKit-win-x64.zip` from the [latest release](https://github.com/d1same/SnapKit/releases/latest) (currently **0.5.5**). Unzip it and run `SnapKit.exe` once.
+Download `SnapKit-win-x64.zip` from the [latest release](https://github.com/d1same/SnapKit/releases/latest) (currently **0.5.6**). Unzip it and run `SnapKit.exe` once.
 
 That first run installs SnapKit for the current user. A non-blocking progress window stays responsive while it copies, so the install is never a silent pause. The program is copied to `%LOCALAPPDATA%\Programs\SnapKit\`, a Start menu shortcut is created, and an entry appears in Settings → Apps so it can be uninstalled. The copy you launched from the zip then closes, and the installed copy opens beside the clock. It also starts with Windows. Turn that off in Settings if you do not want it. Running a newer zip shows **Updating SnapKit**, closes whatever SnapKit is already running, and replaces it.
 
@@ -47,15 +47,15 @@ Windows SmartScreen may warn on the unsigned GitHub zip build. Choose **More inf
 
 Left-click the tray icon to capture an area. Right-click for the organized menu.
 
-You drag a box around a dialog, press `T`, type "Click Save", then press the crisp **Copy** button on the floating rail. Paste it into chat, email, or a ticket. Right-clicking any capture opens a clean, divider-separated menu (**Copy**, **Save / Print**, **Copy text (OCR)**, **Auto-blur sensitive info**, **Pin**, **Frame**, **Timestamp stamp**, and **Discard**). A file appears only if you press `Ctrl+S`, `Ctrl+Shift+S`, or Save.
+You drag a box around a dialog, press `T`, type "Click Save", then press `Enter` or the crisp **Copy** button on the floating rail. Paste it into chat, email, or a ticket. Right-clicking any capture opens a clean, divider-separated menu (**Copy**, **Save / Print**, **Copy text (OCR)**, **Auto-blur sensitive**, **Pin on top**, **Clear marks**, and **Close**). A file appears only if you press `Ctrl+S`, `Ctrl+Shift+S`, or Save.
 
 ### Tray menu
 
 Cleanly grouped with simple dividers:
 
-- **Capture area**, **Capture text / table (OCR)**, and **More captures ▸** (*Window, Full screen, All monitors, Scrolling capture, Repeat last area, Delayed capture 3s / 5s / 10s*)
+- **Capture area**, **Capture text (OCR)**, and **More captures ▸** (*Window, Full screen, All monitors, Scrolling capture, Repeat last area, Delayed capture 3s / 5s / 10s*)
 - **Record video (MP4)**, **Record GIF**, and **Step-by-step guide…** (*click-by-click client SOP builder*)
-- **Combine recent shots…** (*Before / After or multi-step stitcher*) and **Recent captures ▸** (*last 10, compact in memory*)
+- **Pin clipboard image**, **Combine shots…** (*Before / After or multi-step stitcher*), and **Recent captures ▸** (*last 10, compact in memory*)
 - **Settings**, **Check for updates…**, and **Exit**
 
 ### While you are selecting
@@ -72,7 +72,7 @@ A selection stays on one monitor. Use **All monitors** for a combined shot.
 
 ### Editor
 
-The ultra-minimal floating rail keeps all tools on one slim row (icons with subtle shortcut letters, Undo/Redo/Clear, OCR/Pin/Save, live zoom controls in EditorWindow, and a crisp white **Copy** button on the right), with a compact detached options pill underneath showing only the contextual controls for the active tool or selection (color swatches + `#HEX`, stroke dots, shape fill toggle, text size stepper, or **Auto-blur PII** when Blur/Redact is active, plus **Frame**, **Stamp**, and live `W×H` pixel dimensions). Tool, color, stroke, text size, shape fill mode, docs backdrop frame, and ticket stamp defaults persist automatically between captures.
+The ultra-minimal floating rail keeps all tools on one slim row (icons with subtle shortcut letters, Undo/Redo/Clear, OCR/Pin/Save, live zoom controls in EditorWindow, and a crisp **Copy** button on the right), with a compact detached options pill underneath showing only the contextual controls for the active tool or selection (color swatches + `#HEX`, stroke dots, shape fill toggle, text size stepper, or **Auto-blur PII** when Blur/Redact is active, plus live `W×H` pixel dimensions). Tool, color, stroke, text size, and shape fill mode defaults persist automatically between captures.
 
 | Key | Tool / Action |
 | --- | --- |
@@ -99,18 +99,20 @@ The ultra-minimal floating rail keeps all tools on one slim row (icons with subt
 | `Ctrl+Y` or `Ctrl+Shift+Z` | Redo |
 | `Delete` / `Backspace` | Remove the selected mark |
 | `Ctrl++` / `Ctrl+-` / `Ctrl+0` / `Ctrl+1` | Zoom in / out / fit / 100% (Editor window) |
-| Right-click | Organized Share & Save, Smart Tools (OCR, Auto-blur PII, Pin), and Appearance (Frame, Ticket Stamp) menu |
-| `Ctrl+C` | Copy the picture and close the shot |
+| `O` | Copy text / Excel table (OCR) |
+| `Ctrl+T` or `Shift+P` | Pin floating on top |
+| Right-click | Clean action menu (Copy, Save/Print, OCR, Auto-blur PII, Pin, Clear, Close) |
+| `Ctrl+C` or `Enter` | Copy the picture and close the shot |
 | `Ctrl+Shift+S` | Quick save PNG directly to your Quick Save folder and close |
 | `Ctrl+S` | Save as PNG or JPG, then close the shot |
 | `Ctrl+P` | Print (fits single page or auto-paginates tall captures & guides; also works with Microsoft Print to PDF) |
 | `Esc` | Discard the edits and close |
 
-Double-click text or a callout to edit it. `Ctrl+Enter` commits the text. `Esc` while typing cancels that edit. Drag the circular handles on any selected arrow, callout, box, circle, blur, redact, spotlight, or magnifier loupe to resize or re-aim endpoints directly. Choose **Clean**, **Dark**, or **Slate** under **Frame** to wrap the export in a rounded documentation backdrop with a soft drop shadow, and toggle **Stamp** to add a subtle timestamp and optional ticket # or hostname proof bar.
+Double-click text or a callout to edit it. `Ctrl+Enter` commits the text. `Esc` while typing cancels that edit. Drag the circular handles on any selected arrow, callout, box, circle, blur, redact, spotlight, or magnifier loupe to resize or re-aim endpoints directly.
 
-**Pin** floats the picture always-on-top with a hover action bar (**Copy**, **Save**, opacity badge, close). Drag to move, scroll wheel to resize, `Ctrl`+scroll wheel to adjust opacity (`20%–100%`), double-click or `Ctrl+C` to copy (with a green `"Copied!"` toast), `Ctrl+Shift+S` to quick save, `Ctrl+S` to save as, `Ctrl+P` to print, `Ctrl+0` to reset, right-click for the context menu, and `Esc` to close.
+**Pin** floats the picture always-on-top with a hover action bar (**Copy**, **OCR**, **Save**, opacity badge, close). Drag to move, scroll wheel to resize, `Ctrl`+scroll wheel to adjust opacity (`20%–100%`), double-click or `Ctrl+C` to copy the image (with a green `"Copied!"` toast), press `O` (or click **OCR** / right-click → **Copy text (OCR)**) to highlight and copy text or Excel tables directly from the pin, press `E` (or right-click → **Edit / Annotate…**) to open the pin back in the editor, `Ctrl+Shift+S` to quick save, `Ctrl+S` to save as, `Ctrl+P` to print, `Ctrl+0` to reset, right-click for the context menu, and `Esc` to close.
 
-OCR reads the capture on the PC, then highlights each word on the picture. The highlight sits on the word at 100%, 125%, 150%, and 200% scaling, including a monitor that is not at the top-left of the desktop. Drag across the words you want and that text is copied in reading order, or switch to **Table** mode (`Tab`, auto-selected automatically whenever a multi-column grid is detected) to see vertical column guides and copy tab-separated cells that paste straight into **Excel** or **Google Sheets** with rows and columns intact (`Ctrl+A` copies all, `Ctrl+Shift+C` always copies as a table). `Esc` closes the highlighter and leaves the capture editable. If OCR fails, the message stays in a small window with **Copy error**. OCR uses the Windows language already installed. No cloud.
+OCR reads the capture on the PC, then highlights each word on the picture (drag the bottom bar anytime to move the OCR window out of the way). The highlight sits on the word at 100%, 125%, 150%, and 200% scaling, including a monitor that is not at the top-left of the desktop. Drag across the words you want and that text is copied in reading order, or switch to **Table** mode (`Tab`, auto-selected automatically whenever a multi-column grid is detected) to see vertical column guides and copy tab-separated cells that paste straight into **Excel** or **Google Sheets** with rows and columns intact (`Ctrl+A` copies all, `Ctrl+Shift+C` always copies as a table). `Esc` closes the highlighter and leaves the capture editable. If OCR fails, the message stays in a small window with **Copy error**. OCR uses the Windows language already installed. No cloud.
 
 ### Recording (MP4 & GIF)
 

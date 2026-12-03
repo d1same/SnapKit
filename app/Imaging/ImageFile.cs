@@ -46,6 +46,51 @@ internal static class ImageFile
         }
     }
 
+    /// <summary>
+    /// Reads an image from the clipboard into a detached, frozen BGRA32 <see cref="BitmapSource"/>
+    /// so no unmanaged GDI HBITMAP or clipboard COM object is ever retained by the caller.
+    /// </summary>
+    public static BitmapSource? TryReadClipboardImage()
+    {
+        try
+        {
+            // Prefer raw PNG stream when present (preserves exact pixels & avoids DIB stride/alpha quirks).
+            if (Clipboard.ContainsData("PNG") && Clipboard.GetData("PNG") is Stream pngStream)
+            {
+                using (pngStream)
+                {
+                    if (pngStream.CanSeek)
+                        pngStream.Position = 0;
+                    var img = new BitmapImage();
+                    img.BeginInit();
+                    img.CacheOption = BitmapCacheOption.OnLoad;
+                    img.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
+                    img.StreamSource = pngStream;
+                    img.EndInit();
+                    img.Freeze();
+                    if (img.PixelWidth >= 1 && img.PixelHeight >= 1)
+                        return img;
+                }
+            }
+
+            if (Clipboard.ContainsImage())
+            {
+                var raw = Clipboard.GetImage();
+                if (raw != null && raw.PixelWidth >= 1 && raw.PixelHeight >= 1)
+                {
+                    // Detach from WPF's InteropBitmap / GDI HBITMAP immediately into managed BGRA32 pixels.
+                    var buffer = BitmapConvert.ToPixelBuffer(raw);
+                    return BitmapConvert.ToBitmapSource(buffer, clonePixels: false);
+                }
+            }
+        }
+        catch
+        {
+            // Clipboard may be locked by another process or contain an unsupported bitmap format.
+        }
+        return null;
+    }
+
     private static int _busy;
 
     /// <summary>

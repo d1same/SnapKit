@@ -154,26 +154,6 @@ internal sealed class EditorSession : IDisposable
         Changed?.Invoke();
     }
 
-    public void SetBackdrop(BackdropPreset preset)
-    {
-        IsCopiedFeedback = false;
-        Document.SetBackdrop(preset);
-        State.Settings.LastBackdrop = preset;
-        PersistStyle();
-        Status = preset == BackdropPreset.None ? "Frame off" : $"{preset} frame";
-        Changed?.Invoke();
-    }
-
-    public void SetStamp(bool show, string? note = null)
-    {
-        IsCopiedFeedback = false;
-        Document.SetStamp(show, note);
-        State.Settings.ShowTicketStamp = show;
-        PersistStyle();
-        Status = show ? "Proof stamp on" : "Proof stamp off";
-        Changed?.Invoke();
-    }
-
     private bool _autoBlurring;
 
     public async void AutoBlurSensitive(bool useRedact = false)

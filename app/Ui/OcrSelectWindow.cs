@@ -175,7 +175,17 @@ internal sealed class OcrSelectWindow : Window
             Background = Palette.Card,
             BorderBrush = Palette.Line,
             BorderThickness = new Thickness(0, 1, 0, 0),
+            Cursor = Cursors.SizeAll,
+            ToolTip = "Drag bar to move OCR window",
             Child = barGrid
+        };
+        modeSwitch.Cursor = Cursors.Arrow;
+        buttons.Cursor = Cursors.Arrow;
+        bar.MouseLeftButtonDown += (_, e) =>
+        {
+            if (e.Handled || e.ChangedButton != MouseButton.Left)
+                return;
+            try { DragMove(); } catch { /* mouse already released */ }
         };
 
         Content = new DockPanel

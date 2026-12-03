@@ -105,15 +105,9 @@ public class MspFeaturesTests
     }
 
     [Fact]
-    public void TicketStamp_and_batch_annotations_support_undo_redo()
+    public void Batch_annotations_support_undo_redo_and_magnifier_handles()
     {
         var doc = new ShotDocument(new PixelBuffer(200, 120));
-        Assert.Equal("INC-4821  ·  2026-11-24 06:15", TicketStamp.Format(new DateTime(2026, 11, 24, 6, 15, 0), "INC-4821", "HV3"));
-        Assert.Equal("2026-11-24 06:15  ·  HV3", TicketStamp.Format(new DateTime(2026, 11, 24, 6, 15, 0), "", "HV3"));
-
-        doc.SetStamp(true, "INC-4821");
-        Assert.True(doc.ShowStamp);
-        Assert.Equal("INC-4821", doc.StampNote);
 
         int added = doc.AddAnnotations(new[]
         {
@@ -126,11 +120,10 @@ public class MspFeaturesTests
         // Single Undo removes the entire batch cleanly
         doc.Undo();
         Assert.Empty(doc.Annotations);
-        Assert.True(doc.ShowStamp);
 
-        // Next Undo reverts Stamp
-        doc.Undo();
-        Assert.False(doc.ShowStamp);
+        // Redo restores the entire batch
+        doc.Redo();
+        Assert.Equal(2, doc.Annotations.Count);
 
         // Magnifier exposes 4 corner handles
         var mag = new Annotation { Kind = AnnotationKind.Magnifier, Points = new() { new(20, 20), new(100, 100) } };

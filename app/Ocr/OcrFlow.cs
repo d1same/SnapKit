@@ -7,7 +7,12 @@ internal static class OcrFlow
 {
     private static int _busy;
 
-    public static void Start(PixelBuffer image, Action<string>? status, Window? owner, Func<bool>? closeOnClickAway = null)
+    public static void Start(
+        PixelBuffer image,
+        Action<string>? status,
+        Window? owner,
+        Func<bool>? closeOnClickAway = null,
+        bool takeOwnership = false)
     {
         if (Interlocked.CompareExchange(ref _busy, 1, 0) != 0)
         {
@@ -18,7 +23,7 @@ internal static class OcrFlow
         PixelBuffer snapshot;
         try
         {
-            snapshot = image.Clone();
+            snapshot = takeOwnership ? image : image.Clone();
             snapshot.ForceOpaque();
         }
         catch (Exception ex)

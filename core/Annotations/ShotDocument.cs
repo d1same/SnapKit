@@ -10,21 +10,16 @@ public sealed class ShotDocument
 
     public PixelBuffer Source { get; }
     public IntRect View { get; private set; }
-    public BackdropPreset Backdrop { get; private set; } = BackdropPreset.None;
-    public bool ShowStamp { get; private set; }
-    public string StampNote { get; private set; } = "";
     public IReadOnlyList<Annotation> Annotations => _annotations;
     public int NextNumber { get; private set; } = 1;
     public bool CanUndo => _undo.Count > 0;
     public bool CanRedo => _redo.Count > 0;
     public event Action? Changed;
 
-    public ShotDocument(PixelBuffer source, IntRect? view = null, BackdropPreset backdrop = BackdropPreset.None, bool showStamp = false)
+    public ShotDocument(PixelBuffer source, IntRect? view = null)
     {
         Source = source;
         View = view?.Clamp(source.Width, source.Height, 2) ?? new IntRect(0, 0, source.Width, source.Height);
-        Backdrop = backdrop;
-        ShowStamp = showStamp;
     }
 
     public void AddAnnotation(Annotation annotation)
@@ -117,27 +112,6 @@ public sealed class ShotDocument
         {
             for (int i = 0; i < mark.Points.Count; i++)
                 mark.Points[i] = new PointD(mark.Points[i].X + dx, mark.Points[i].Y + dy);
-        });
-        return true;
-    }
-
-    public bool SetBackdrop(BackdropPreset backdrop)
-    {
-        if (Backdrop == backdrop)
-            return false;
-        Commit(() => Backdrop = backdrop);
-        return true;
-    }
-
-    public bool SetStamp(bool show, string? note = null)
-    {
-        string nextNote = note ?? StampNote;
-        if (ShowStamp == show && string.Equals(StampNote, nextNote, StringComparison.Ordinal))
-            return false;
-        Commit(() =>
-        {
-            ShowStamp = show;
-            StampNote = nextNote;
         });
         return true;
     }
@@ -350,9 +324,6 @@ public sealed class ShotDocument
     private Snapshot Capture() => new()
     {
         View = View,
-        Backdrop = Backdrop,
-        ShowStamp = ShowStamp,
-        StampNote = StampNote,
         Annotations = _annotations.Select(a => a.Clone()).ToList(),
         NextNumber = NextNumber
     };
@@ -360,9 +331,6 @@ public sealed class ShotDocument
     private void Restore(Snapshot snapshot)
     {
         View = snapshot.View;
-        Backdrop = snapshot.Backdrop;
-        ShowStamp = snapshot.ShowStamp;
-        StampNote = snapshot.StampNote;
         _annotations.Clear();
         _annotations.AddRange(snapshot.Annotations);
         NextNumber = snapshot.NextNumber;
@@ -371,9 +339,6 @@ public sealed class ShotDocument
     private sealed class Snapshot
     {
         public IntRect View { get; init; }
-        public BackdropPreset Backdrop { get; init; }
-        public bool ShowStamp { get; init; }
-        public string StampNote { get; init; } = "";
         public List<Annotation> Annotations { get; init; } = new();
         public int NextNumber { get; init; }
     }

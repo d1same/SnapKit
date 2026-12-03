@@ -47,8 +47,6 @@ public sealed class AppSettings
     public double LastStroke { get; set; } = 3;
     public double LastFontSize { get; set; } = 18;
     public ShapeFillMode LastFillMode { get; set; } = ShapeFillMode.Outline;
-    public BackdropPreset LastBackdrop { get; set; } = BackdropPreset.None;
-    public bool ShowTicketStamp { get; set; }
 
     // Persisted recording defaults
     public bool RecordShowCursor { get; set; } = true;

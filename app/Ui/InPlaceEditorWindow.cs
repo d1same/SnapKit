@@ -224,7 +224,7 @@ internal sealed class InPlaceEditorWindow : Window
 
     public static InPlaceEditorWindow Show(PixelBuffer source, IntRect view, int sourceScreenX, int sourceScreenY, MonitorInfo monitor, AppState state, Action<IntRect>? reframe)
     {
-        var document = new ShotDocument(source, view, state.Settings.LastBackdrop, state.Settings.ShowTicketStamp);
+        var document = new ShotDocument(source, view);
         var recent = state.Recent.Add(document.ComposeUnderlay());
         var session = new EditorSession(document, recent, state);
         var window = new InPlaceEditorWindow(session, monitor, sourceScreenX, sourceScreenY, reframe);
@@ -316,14 +316,11 @@ internal sealed class InPlaceEditorWindow : Window
             _surface.FillMode = mode;
             _surface.RestyleSelection(null, null, null, mode);
         };
-        _toolbar.BackdropPicked += preset => _session.SetBackdrop(preset);
         _toolbar.AutoBlurClicked += () =>
         {
             _surface.CommitEditing();
             _session.AutoBlurSensitive(useRedact: _session.Tool == EditorTool.Redact);
         };
-        _toolbar.StampToggled += () => _session.SetStamp(!_session.Document.ShowStamp);
-        _toolbar.StampNoteChanged += note => _session.SetStamp(_session.Document.ShowStamp, note);
         _surface.ColorPicked += hex =>
         {
             _session.PickColorFromPixel(hex);
@@ -390,7 +387,7 @@ internal sealed class InPlaceEditorWindow : Window
             }
         }
 
-        EditorKeys.Handle(e, _session, _surface, Discard);
+        EditorKeys.Handle(e, _session, _surface, Discard, onOcr: RunOcr, onPin: Pin);
     }
 
     private void OnWindowKeyUp(object sender, KeyEventArgs e)
@@ -418,7 +415,7 @@ internal sealed class InPlaceEditorWindow : Window
         _session.Document.BeginEdit();
         _session.Document.PreviewView(next);
         _session.Document.EndEdit(changed: true);
-        _toolbar.UpdateDimensions(next.Width, next.Height, _session.Document.Backdrop);
+        _toolbar.UpdateDimensions(next.Width, next.Height);
         LayoutElements(measureToolbar: false);
         _session.State.RememberLastArea(
             _originX + _session.Document.View.X,
@@ -430,7 +427,12 @@ internal sealed class InPlaceEditorWindow : Window
     private void RunOcr()
     {
         _surface.CommitEditing();
-        OcrFlow.Start(_session.Document.ComposeUnderlay(), message => _session.Flash(message), this, () => _session.State.Settings.CloseOnClickAway);
+        OcrFlow.Start(
+            _session.Document.ComposeUnderlay(),
+            message => _session.Flash(message),
+            this,
+            () => _session.State.Settings.CloseOnClickAway,
+            takeOwnership: true);
     }
 
     private void ApplySession()
@@ -901,7 +903,7 @@ internal sealed class InPlaceEditorWindow : Window
         if (next.Equals(_session.Document.View))
             return;
         _session.Document.PreviewView(next);
-        _toolbar.UpdateDimensions(next.Width, next.Height, _session.Document.Backdrop);
+        _toolbar.UpdateDimensions(next.Width, next.Height);
         LayoutElements(measureToolbar: false);
     }
 

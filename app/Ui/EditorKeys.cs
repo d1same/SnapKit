@@ -12,7 +12,9 @@ internal static class EditorKeys
         Action? zoomIn = null,
         Action? zoomOut = null,
         Action? zoomReset = null,
-        Action? zoomActual = null)
+        Action? zoomActual = null,
+        Action? onOcr = null,
+        Action? onPin = null)
     {
         if (surface.IsEditingText)
             return false;
@@ -25,10 +27,24 @@ internal static class EditorKeys
         bool ctrl = mods == ModifierKeys.Control;
         bool ctrlShift = mods == (ModifierKeys.Control | ModifierKeys.Shift);
 
-        if (ctrl && e.Key == Key.C)
+        if ((ctrl && e.Key == Key.C) || (mods == ModifierKeys.None && e.Key == Key.Enter))
         {
             surface.CommitEditing();
             session.Copy();
+            e.Handled = true;
+            return true;
+        }
+        if (onOcr != null && e.Key == Key.O && (mods == ModifierKeys.None || ctrl || ctrlShift))
+        {
+            surface.CommitEditing();
+            onOcr();
+            e.Handled = true;
+            return true;
+        }
+        if (onPin != null && ((ctrl && e.Key == Key.T) || (mods == ModifierKeys.Shift && e.Key == Key.P)))
+        {
+            surface.CommitEditing();
+            onPin();
             e.Handled = true;
             return true;
         }

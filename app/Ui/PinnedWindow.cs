@@ -32,6 +32,8 @@ internal sealed class PinnedWindow : Window
     private readonly double _defaultHeight;
     private readonly double _aspect;
     private readonly Border _hoverBar;
+    private readonly TextBlock _ocrLabel;
+    private readonly TextBlock _saveLabel;
     private readonly TextBlock _opacityText;
     private readonly Border _toast;
     private readonly TextBlock _toastText;
@@ -77,12 +79,22 @@ internal sealed class PinnedWindow : Window
                 Children = { LucideIcons.Create(LucideIcon.Copy, Palette.Ink, size: 12.5, strokeWidth: 2.0), MarginLeft(HoverLabel("Copy", Palette.Ink), 4) }
             },
             "Copy image  (Ctrl+C or double-click)", TryCopy, primary: true);
+        _ocrLabel = MarginLeft(HoverLabel("OCR", Palette.Text), 4);
+        var ocrChip = HoverChip(
+            new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center,
+                Children = { LucideIcons.Create(LucideIcon.Ocr, Palette.Text, size: 12.5, strokeWidth: 1.9), _ocrLabel }
+            },
+            "Copy text / table (OCR)  (O · Ctrl+Shift+O)", RunOcr, primary: false);
+        _saveLabel = MarginLeft(HoverLabel("Save", Palette.Text), 4);
         var saveChip = HoverChip(
             new StackPanel
             {
                 Orientation = Orientation.Horizontal,
                 VerticalAlignment = VerticalAlignment.Center,
-                Children = { LucideIcons.Create(LucideIcon.Save, Palette.Text, size: 12.5, strokeWidth: 1.9), MarginLeft(HoverLabel("Save", Palette.Text), 4) }
+                Children = { LucideIcons.Create(LucideIcon.Save, Palette.Text, size: 12.5, strokeWidth: 1.9), _saveLabel }
             },
             "Save image  (Ctrl+S · Ctrl+Shift+S quick save)", SaveAs, primary: false);
         var opacityPill = HoverChip(_opacityText, "Opacity (Ctrl+Scroll 20%–100%, click to cycle)", CycleOpacity, primary: false);
@@ -104,7 +116,7 @@ internal sealed class PinnedWindow : Window
             Child = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
-                Children = { copyChip, saveChip, opacityPill, closeChip }
+                Children = { copyChip, ocrChip, saveChip, opacityPill, closeChip }
             }
         };
 
@@ -189,9 +201,12 @@ internal sealed class PinnedWindow : Window
         _defaultHeight = Math.Max(56, height * scale);
         Width = _defaultWidth;
         Height = _defaultHeight;
+        UpdateHoverBarDensity(_defaultWidth);
+        SizeChanged += (_, e) => UpdateHoverBarDensity(e.NewSize.Width);
         Closed += (_, _) =>
         {
             _toastTimer.Stop();
+            ContextMenu = null;
             picture.Source = null;
             Content = null;
             MemoryTrimmer.ScheduleIdleTrim();
@@ -222,6 +237,16 @@ internal sealed class PinnedWindow : Window
                 TryCopy();
                 e.Handled = true;
             }
+            else if (e.Key == Key.O && (mods == ModifierKeys.None || mods == ModifierKeys.Control || mods == (ModifierKeys.Control | ModifierKeys.Shift)))
+            {
+                RunOcr();
+                e.Handled = true;
+            }
+            else if (mods == ModifierKeys.None && e.Key == Key.E)
+            {
+                EditPin();
+                e.Handled = true;
+            }
             else if (mods == (ModifierKeys.Control | ModifierKeys.Shift) && e.Key == Key.S)
             {
                 QuickSave();
@@ -247,6 +272,9 @@ internal sealed class PinnedWindow : Window
         // Right-click opens menu only (no competing copy handler)
         var menu = DarkMenu.Create();
         menu.Items.Add(DarkMenu.Item("Copy", TryCopy, "Ctrl+C", primary: true));
+        menu.Items.Add(DarkMenu.Item("Copy text (OCR)", RunOcr, "O"));
+        if (_state != null)
+            menu.Items.Add(DarkMenu.Item("Edit / Annotate…", EditPin, "E"));
         menu.Items.Add(DarkMenu.Item("Quick Save", QuickSave, "Ctrl+Shift+S"));
         menu.Items.Add(DarkMenu.Item("Save as…", SaveAs, "Ctrl+S"));
         menu.Items.Add(DarkMenu.Item("Print…", PrintShot, "Ctrl+P"));
@@ -359,6 +387,65 @@ internal sealed class PinnedWindow : Window
             ShowToast("Clipboard busy");
     }
 
+    private void EditPin()
+    {
+        if (_state == null)
+            return;
+        try
+        {
+            var buffer = BitmapConvert.ToPixelBuffer(_image);
+            var editor = EditorWindow.OpenNew(buffer, _state);
+            editor.Activate();
+        }
+        catch (Exception ex)
+        {
+            ShowToast("Edit failed: " + ex.Message);
+        }
+    }
+
+    private void RunOcr()
+    {
+        PixelBuffer buffer;
+        try
+        {
+            buffer = BitmapConvert.ToPixelBuffer(_image);
+        }
+        catch (Exception ex)
+        {
+            ShowToast("OCR failed: " + ex.Message);
+            return;
+        }
+
+        OcrFlow.Start(
+            buffer,
+            message =>
+            {
+                if (Dispatcher.CheckAccess())
+                {
+                    if (IsLoaded)
+                        ShowToast(message);
+                }
+                else
+                {
+                    Dispatcher.BeginInvoke(() =>
+                    {
+                        if (IsLoaded)
+                            ShowToast(message);
+                    });
+                }
+            },
+            this,
+            closeOnClickAway: () => false,
+            takeOwnership: true);
+    }
+
+    private void UpdateHoverBarDensity(double widthDip)
+    {
+        var labelVis = widthDip >= 290 ? Visibility.Visible : Visibility.Collapsed;
+        _ocrLabel.Visibility = labelVis;
+        _saveLabel.Visibility = labelVis;
+    }
+
     private void SaveAs()
     {
         Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
@@ -445,7 +532,7 @@ internal sealed class PinnedWindow : Window
         return chip;
     }
 
-    private static FrameworkElement MarginLeft(FrameworkElement element, double left)
+    private static T MarginLeft<T>(T element, double left) where T : FrameworkElement
     {
         element.Margin = new Thickness(left, 0, 0, 0);
         return element;

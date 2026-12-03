@@ -21,7 +21,6 @@ internal sealed class ToolbarView : StackPanel
     private readonly Dictionary<string, Border> _swatches = new();
     private readonly Dictionary<double, Border> _sizes = new();
     private readonly Dictionary<ShapeFillMode, Border> _fills = new();
-    private readonly Dictionary<BackdropPreset, Border> _backdrops = new();
 
     private readonly StackPanel _colorGroup;
     private readonly FrameworkElement _colorSep;
@@ -37,11 +36,6 @@ internal sealed class ToolbarView : StackPanel
     private readonly Border _autoBlurChip;
     private readonly TextBlock _autoBlurLabel;
     private readonly FrameworkElement _autoBlurSep;
-    private readonly Border _stampChip;
-    private readonly UIElement _stampIcon;
-    private readonly TextBlock _stampLabel;
-    private readonly Border _stampNoteBox;
-    private readonly TextBox _stampNote;
     private readonly TextBox _hex;
     private readonly Border _hexSwatch;
     private readonly Border _undo;
@@ -60,8 +54,6 @@ internal sealed class ToolbarView : StackPanel
     private string? _lastSwatchHex;
     private double _lastStroke = double.NaN;
     private ShapeFillMode? _lastFill;
-    private BackdropPreset? _lastBackdrop;
-    private bool? _lastStampActive;
     private static readonly Thickness SwatchThin = new(1);
     private static readonly Thickness SwatchThick = new(2);
 
@@ -108,8 +100,8 @@ internal sealed class ToolbarView : StackPanel
         railRow.Children.Add(_clear);
         railRow.Children.Add(Divider());
 
-        railRow.Children.Add(RailCompactAction(LucideIcon.Ocr, "OCR", "Copy text from capture (OCR)", () => OcrClicked?.Invoke()));
-        railRow.Children.Add(RailCompactAction(LucideIcon.Pin, "Pin", "Pin floating on top", () => PinClicked?.Invoke()));
+        railRow.Children.Add(RailCompactAction(LucideIcon.Ocr, "OCR", "Copy text / table (OCR)  (O)", () => OcrClicked?.Invoke()));
+        railRow.Children.Add(RailCompactAction(LucideIcon.Pin, "Pin", "Pin floating on top  (Ctrl+T)", () => PinClicked?.Invoke()));
         railRow.Children.Add(RailCompactAction(LucideIcon.Save, "Save", "Save as… (Ctrl+S) · Quick Save (Ctrl+Shift+S)", () => SaveClicked?.Invoke()));
 
         if (showFit)
@@ -152,7 +144,7 @@ internal sealed class ToolbarView : StackPanel
             CornerRadius = new CornerRadius(7),
             Background = Palette.ActiveSurface,
             Cursor = Cursors.Hand,
-            ToolTip = "Copy to clipboard and close  (Ctrl+C)",
+            ToolTip = "Copy to clipboard and close  (Ctrl+C or Enter)",
             SnapsToDevicePixels = true,
             Child = new StackPanel
             {
@@ -335,85 +327,6 @@ internal sealed class ToolbarView : StackPanel
         optRow.Children.Add(_autoBlurChip);
         optRow.Children.Add(_autoBlurSep);
 
-        // Docs Backdrop Frame toggle + optional Ticket Proof Stamp
-        var frameGroup = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        frameGroup.Children.Add(new TextBlock
-        {
-            Text = "Frame",
-            Foreground = Palette.Muted,
-            FontFamily = Palette.Font,
-            FontSize = 10.5,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(1, 0, 4, 0)
-        });
-        AddBackdropChip(frameGroup, BackdropPreset.None, "Off", "No backdrop frame");
-        AddBackdropChip(frameGroup, BackdropPreset.Clean, "Clean", "Clean light docs frame with soft shadow");
-        AddBackdropChip(frameGroup, BackdropPreset.Dark, "Dark", "Dark graphite docs frame");
-        AddBackdropChip(frameGroup, BackdropPreset.Slate, "Slate", "Slate docs frame");
-
-        _stampIcon = LucideIcons.Create(LucideIcon.Stamp, Palette.Muted, size: 11.5, strokeWidth: 1.9);
-        _stampLabel = new TextBlock
-        {
-            Text = "Stamp",
-            Foreground = Palette.Muted,
-            FontFamily = Palette.Font,
-            FontSize = 10.5,
-            FontWeight = FontWeights.Medium,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(4, 0, 0, 0)
-        };
-        _stampChip = PillChip(
-            new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Children = { _stampIcon, _stampLabel } },
-            "Stamp timestamp & optional ticket # on export (great for SLA / audit proof)",
-            () =>
-            {
-                if (!_sync)
-                    StampToggled?.Invoke();
-            });
-        _stampChip.Margin = new Thickness(5, 0, 0, 0);
-        frameGroup.Children.Add(_stampChip);
-
-        _stampNote = new TextBox
-        {
-            Text = "",
-            Width = 96,
-            Height = 20,
-            Background = Brushes.Transparent,
-            Foreground = Palette.Text,
-            BorderThickness = new Thickness(0),
-            FontFamily = Palette.Mono,
-            FontSize = 10.5,
-            CaretBrush = Palette.Text,
-            VerticalAlignment = VerticalAlignment.Center,
-            VerticalContentAlignment = VerticalAlignment.Center,
-            MaxLength = 40,
-            ToolTip = "Optional ticket # or note (e.g. INC-4821) — press Enter to apply"
-        };
-        _stampNote.KeyDown += (_, e) =>
-        {
-            if (e.Key != Key.Enter)
-                return;
-            CommitStampNote();
-            Keyboard.ClearFocus();
-            e.Handled = true;
-        };
-        _stampNote.LostKeyboardFocus += (_, _) => CommitStampNote();
-        _stampNoteBox = new Border
-        {
-            Background = Palette.Field,
-            BorderBrush = Palette.Line,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(5),
-            Padding = new Thickness(5, 0, 4, 0),
-            Margin = new Thickness(4, 0, 0, 0),
-            Visibility = Visibility.Collapsed,
-            Child = _stampNote
-        };
-        frameGroup.Children.Add(_stampNoteBox);
-
-        optRow.Children.Add(frameGroup);
-        optRow.Children.Add(SmallDivider());
-
         // Live W×H dimensions + optional status / green "Copied!" badge
         _dims = new TextBlock
         {
@@ -470,7 +383,6 @@ internal sealed class ToolbarView : StackPanel
         HighlightSwatch("#FF3B30");
         HighlightSize(3);
         HighlightFill(ShapeFillMode.Outline);
-        HighlightBackdrop(BackdropPreset.None);
     }
 
     public event Action<EditorTool>? ToolPicked;
@@ -478,10 +390,7 @@ internal sealed class ToolbarView : StackPanel
     public event Action<double>? StrokePicked;
     public event Action<double>? FontStepped;
     public event Action<ShapeFillMode>? FillModePicked;
-    public event Action<BackdropPreset>? BackdropPicked;
     public event Action? AutoBlurClicked;
-    public event Action? StampToggled;
-    public event Action<string>? StampNoteChanged;
     public event Action? UndoClicked;
     public event Action? RedoClicked;
     public event Action? ClearAllClicked;
@@ -496,17 +405,9 @@ internal sealed class ToolbarView : StackPanel
     public event Action? ZoomOutClicked;
 
     /// <summary>Fast-path dimension text update used while moving/resizing the capture box.</summary>
-    public void UpdateDimensions(int width, int height, BackdropPreset backdrop)
+    public void UpdateDimensions(int width, int height)
     {
-        if (backdrop == BackdropPreset.None)
-        {
-            _dims.Text = $"{width}×{height}";
-        }
-        else
-        {
-            var m = BackdropLayout.Measure(backdrop, width, height);
-            _dims.Text = $"{width}×{height} → {m.TotalWidth}×{m.TotalHeight}";
-        }
+        _dims.Text = $"{width}×{height}";
     }
 
     public void Sync(EditorSession session)
@@ -522,8 +423,6 @@ internal sealed class ToolbarView : StackPanel
         HighlightSwatch(activeColor);
         HighlightSize(session.Stroke);
         HighlightFill(session.FillMode);
-        HighlightBackdrop(session.Document.Backdrop);
-        HighlightStamp(session.Document.ShowStamp, session.Document.StampNote);
         UpdateContextualControls(session);
         UpdateDimensionsAndFeedback(session);
 
@@ -536,30 +435,6 @@ internal sealed class ToolbarView : StackPanel
         _resetStepLabel.Text = session.Document.NextNumber > 1 ? $"Reset #1 (#{session.Document.NextNumber})" : "Step #1";
         _resetStep.Opacity = session.Document.NextNumber > 1 ? 1 : 0.5;
         _sync = false;
-    }
-
-    private void HighlightStamp(bool active, string note)
-    {
-        if (_lastStampActive != active)
-        {
-            _lastStampActive = active;
-            _stampChip.Background = active ? Palette.ActiveSurface : Palette.Group;
-            _stampChip.BorderBrush = active ? Palette.ActiveSurface : Palette.Line;
-            var ink = active ? Palette.Ink : Palette.Muted;
-            _stampLabel.Foreground = ink;
-            _stampLabel.FontWeight = active ? FontWeights.SemiBold : FontWeights.Medium;
-            LucideIcons.Recolor(_stampIcon, ink);
-            _stampNoteBox.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
-        }
-        if (!_stampNote.IsKeyboardFocusWithin && _stampNote.Text != note)
-            _stampNote.Text = note;
-    }
-
-    private void CommitStampNote()
-    {
-        if (_sync)
-            return;
-        StampNoteChanged?.Invoke(_stampNote.Text ?? "");
     }
 
     private void UpdateContextualControls(EditorSession session)
@@ -604,15 +479,7 @@ internal sealed class ToolbarView : StackPanel
     {
         int w = session.Document.View.Width;
         int h = session.Document.View.Height;
-        if (session.Document.Backdrop == BackdropPreset.None)
-        {
-            _dims.Text = $"{w}×{h}";
-        }
-        else
-        {
-            var m = BackdropLayout.Measure(session.Document.Backdrop, w, h);
-            _dims.Text = $"{w}×{h} → {m.TotalWidth}×{m.TotalHeight}";
-        }
+        _dims.Text = $"{w}×{h}";
 
         if (session.IsCopiedFeedback && !string.IsNullOrWhiteSpace(session.Status))
         {
@@ -757,17 +624,6 @@ internal sealed class ToolbarView : StackPanel
         panel.Children.Add(chip);
     }
 
-    private void AddBackdropChip(Panel panel, BackdropPreset preset, string label, string tip)
-    {
-        var chip = PillChip(MiniLabel(label, 10.5), tip, () =>
-        {
-            if (!_sync)
-                BackdropPicked?.Invoke(preset);
-        });
-        _backdrops[preset] = chip;
-        panel.Children.Add(chip);
-    }
-
     private static Border FixedChip(UIElement content, string tip, Action click, double width, double height)
     {
         var chip = new Border
@@ -882,19 +738,6 @@ internal sealed class ToolbarView : StackPanel
         foreach (var (key, chip) in _fills)
         {
             bool active = key == mode;
-            chip.Background = active ? Palette.ActiveSurface : Brushes.Transparent;
-            PaintTextOnly(chip, active ? Palette.Ink : Palette.Muted);
-        }
-    }
-
-    private void HighlightBackdrop(BackdropPreset preset)
-    {
-        if (_lastBackdrop == preset)
-            return;
-        _lastBackdrop = preset;
-        foreach (var (key, chip) in _backdrops)
-        {
-            bool active = key == preset;
             chip.Background = active ? Palette.ActiveSurface : Brushes.Transparent;
             PaintTextOnly(chip, active ? Palette.Ink : Palette.Muted);
         }

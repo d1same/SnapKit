@@ -227,29 +227,6 @@ public class DocumentTests
     }
 
     [Fact]
-    public void Backdrop_layout_and_document_undo_work()
-    {
-        var none = BackdropLayout.Measure(BackdropPreset.None, 400, 300);
-        Assert.Equal(400, none.TotalWidth);
-        Assert.Equal(300, none.TotalHeight);
-
-        var clean = BackdropLayout.Measure(BackdropPreset.Clean, 400, 300);
-        Assert.True(clean.TotalWidth > 400);
-        Assert.True(clean.TotalHeight > 300);
-        Assert.True(clean.PadX >= 24);
-        Assert.True(clean.CornerRadius >= 8);
-
-        var doc = new ShotDocument(new PixelBuffer(100, 80));
-        Assert.Equal(BackdropPreset.None, doc.Backdrop);
-        Assert.True(doc.SetBackdrop(BackdropPreset.Slate));
-        Assert.Equal(BackdropPreset.Slate, doc.Backdrop);
-        doc.Undo();
-        Assert.Equal(BackdropPreset.None, doc.Backdrop);
-        doc.Redo();
-        Assert.Equal(BackdropPreset.Slate, doc.Backdrop);
-    }
-
-    [Fact]
     public void Annotation_handles_resize_endpoints_and_corners()
     {
         var arrow = new Annotation

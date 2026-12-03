@@ -48,7 +48,6 @@ internal enum LucideIcon
     AlignLeft,
     Loupe,
     Shield,
-    Stamp,
     ListOrdered,
     Columns,
     Timer
@@ -412,13 +411,6 @@ internal static class LucideIcons
                 Path("M 12 22 C 12 22 20 18 20 12 V 5 L 12 2 L 4 5 V 12 C 4 18 12 22 12 22 Z");
                 Line(9, 12, 11, 14);
                 Line(11, 14, 15, 10);
-                break;
-
-            // Lucide: clock (ticket proof stamp)
-            case LucideIcon.Stamp:
-                Circle(12, 12, 9);
-                Line(12, 7, 12, 12);
-                Line(12, 12, 15.5, 14);
                 break;
 
             // Lucide: list-ordered (step-by-step guide)

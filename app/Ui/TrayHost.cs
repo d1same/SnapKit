@@ -21,6 +21,7 @@ internal sealed class TrayHost : IDisposable
     private readonly ToolStripMenuItem _ocrItem;
     private readonly ToolStripMenuItem _recordVideoItem;
     private readonly ToolStripMenuItem _recordGifItem;
+    private readonly ToolStripMenuItem _pinClipboardItem;
     private readonly ToolStripMenuItem _combineItem;
     private readonly ToolStripMenuItem _recent;
     private readonly ToolStripMenuItem _updateItem;
@@ -77,6 +78,7 @@ internal sealed class TrayHost : IDisposable
 
         // Recent & Combine
         _menu.Items.Add(new ToolStripSeparator());
+        _pinClipboardItem = Add("Pin clipboard image", PinFromClipboard);
         _combineItem = Add("Combine shots…", () => RunOnWpf(() => CombineShotsWindow.Launch(_state)));
         _recent = SubmenuItem("Recent captures");
         _menu.Items.Add(_recent);
@@ -265,6 +267,34 @@ internal sealed class TrayHost : IDisposable
         });
     }
 
+    private static bool ClipboardHasImage()
+    {
+        try
+        {
+            return Clipboard.ContainsImage() || Clipboard.ContainsData("PNG");
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private void PinFromClipboard()
+    {
+        RunOnWpf(() =>
+        {
+            var image = ImageFile.TryReadClipboardImage();
+            if (image == null)
+            {
+                Balloon(Brand.Name, "No image in clipboard.");
+                return;
+            }
+            var pin = new PinnedWindow(image, _state);
+            pin.Show();
+            pin.Activate();
+        });
+    }
+
     private void RebuildDynamicItems()
     {
         ApplyMenuTheme(_menu);
@@ -291,6 +321,7 @@ internal sealed class TrayHost : IDisposable
 
         int count = _state.Recent.Items.Count;
         _recent.Text = count > 0 ? $"Recent captures ({count})" : "Recent captures";
+        _pinClipboardItem.Enabled = ClipboardHasImage();
         _combineItem.Text = "Combine shots…";
         _combineItem.Enabled = count >= 2;
 
