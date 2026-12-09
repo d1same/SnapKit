@@ -1,23 +1,13 @@
----
-description: Project execution, end-to-end verification, safety, and automated regression-check rules for SnapKit.
----
+# SnapKit — Project Rules
 
-# Project Execution & Verification Rules
+Extends the global `# Execution Rules` with SnapKit-specific verification and release settings.
 
-1. **DONE MEANS PROVEN**
-   - Never say a task is done until you prove it works.
-   - Define and run concrete verification before finishing:
-     - **Websites / UI / Desktop Windows**: Render the UI, exercise interactive buttons/shortcuts/controls, verify both Dark and Light themes and narrow/HiDPI responsive layouts, and provide screenshots or concrete command/test output.
-     - **Data / Pipelines / Automations** (OCR, recording, stitching, packaging, CI): Run a real end-to-end example and show the exact output.
+## Verification
+- Always run `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1` before finishing any change and report the real output.
+- Keep [FEATURES.md](FEATURES.md) updated whenever user-facing features, shortcuts, or files change, and regression-check adjacent flows.
+- Verify both **Dark** and **Light** themes and narrow/HiDPI layouts when changing any WPF/WinForms UI in `app/Ui/`.
+- Keep memory footprint lightweight: detach `RenderTargetBitmap` / clipboard `InteropBitmap` handles, avoid duplicate full-frame clones, clean up windows in `Closed`, and trigger `MemoryTrimmer.ScheduleIdleTrim()`.
 
-2. **TEST LIKE A REAL USER**
-   - Passing syntax or unit checks is not enough. Walk through the actual user flow from start to finish.
-   - Maintain [FEATURES.md](FEATURES.md) as the living map of all user-facing features and check adjacent features for regressions after every edit.
-
-3. **ONE-WAY vs. TWO-WAY DOORS**
-   - **Two-way doors & automatic shipping** (reversible local edits, styling, drafts, prototypes, local builds/tests, committing/pushing to GitHub, and tagging/publishing verified releases to GitHub Releases & Microsoft Store): Move fast, auto-verify thoroughly first, and publish automatically once proven green.
-   - **One-way doors** (deleting files/records, sending emails, billing/payments, or touching any app other than SnapKit): **STOP and ask for explicit approval first.** Archive instead of deleting whenever possible.
-
-4. **CORRECTIONS BECOME AUTOMATED CHECKS**
-   - Do not write code comments making excuses for workarounds.
-   - Every time the user corrects a mistake or repeated bug, do not just patch it — create an automated test (in `tests/SnapKit.Core.Tests/`) or validation script that fails automatically if that exact issue ever returns.
+## SnapKit Release Override
+- **Automatic shipping (SnapKit only)**: Committing, pushing to `d1same/SnapKit` (`main`), and tagging/publishing **verified** `v*` releases to **GitHub Releases** and the **Microsoft Store** (`SnapKit`, Product ID `9PHTKVBK521J`) are pre-approved to run automatically once `scripts/verify.ps1` passes green.
+- **Hard Stop (unchanged)**: Never touch any other Microsoft Partner Center app, delete untracked files/user data, modify secrets/billing, or send external emails without explicit approval.
