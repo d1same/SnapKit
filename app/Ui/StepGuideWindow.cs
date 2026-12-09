@@ -32,7 +32,7 @@ internal sealed class StepGuideWindow : Window
         _darkTheme = false; // Light default pastes cleanly into Outlook, Word, and PSA ticket portals
 
         Title = Brand.Name + " — Step-by-Step Guide";
-        Width = 860;
+        Width = 980;
         Height = 680;
         MinWidth = 640;
         MinHeight = 460;
@@ -53,7 +53,7 @@ internal sealed class StepGuideWindow : Window
             FontSize = 14,
             FontWeight = FontWeights.SemiBold,
             Padding = new Thickness(10, 6, 10, 6),
-            MinWidth = 240,
+            MinWidth = 200,
             VerticalContentAlignment = VerticalAlignment.Center
         };
 
@@ -71,41 +71,41 @@ internal sealed class StepGuideWindow : Window
             Child = new StackPanel { Orientation = Orientation.Horizontal, Children = { _lightChip, _darkChip } }
         };
 
-        var copyImgBtn = UiChrome.ActionButton("Copy as Image", CopyAsImage, ButtonTone.Primary, minWidth: 120);
-        copyImgBtn.Margin = new Thickness(0, 0, 6, 0);
-        copyImgBtn.ToolTip = "Combine all steps into one clean vertical image and copy to clipboard";
+        var copyImgBtn = UiChrome.ActionButton("Copy as Image", CopyAsImage, ButtonTone.Primary, minWidth: 118);
+        copyImgBtn.Margin = new Thickness(0, 4, 6, 0);
+        copyImgBtn.ToolTip = "Combine all steps into one clean vertical image and copy to clipboard  (Ctrl+C)";
 
-        var copyHtmlBtn = UiChrome.ActionButton("Copy for Email / Docs", CopyAsHtml, ButtonTone.Secondary, minWidth: 146);
-        copyHtmlBtn.Margin = new Thickness(0, 0, 6, 0);
+        var copyHtmlBtn = UiChrome.ActionButton("Copy for Email / Docs", CopyAsHtml, ButtonTone.Secondary, minWidth: 144);
+        copyHtmlBtn.Margin = new Thickness(0, 4, 6, 0);
         copyHtmlBtn.ToolTip = "Copy formatted rich HTML with embedded screenshots — Ctrl+V directly into Outlook, Word, or ticket portals";
 
         var savePngBtn = UiChrome.ActionButton("Save PNG…", SavePng, ButtonTone.Secondary, minWidth: 88);
-        savePngBtn.Margin = new Thickness(0, 0, 6, 0);
+        savePngBtn.Margin = new Thickness(0, 4, 6, 0);
+        savePngBtn.ToolTip = "Save combined guide as PNG  (Ctrl+S)";
 
         var saveHtmlBtn = UiChrome.ActionButton("Save HTML…", SaveHtml, ButtonTone.Secondary, minWidth: 92);
-        saveHtmlBtn.Margin = new Thickness(0, 0, 6, 0);
+        saveHtmlBtn.Margin = new Thickness(0, 4, 6, 0);
 
         var printBtn = UiChrome.ActionButton("Print…", PrintGuide, ButtonTone.Secondary, minWidth: 74);
+        printBtn.Margin = new Thickness(0, 4, 0, 0);
         printBtn.ToolTip = "Print guide or save via Microsoft Print to PDF  (Ctrl+P)";
 
-        var topGrid = new Grid();
-        topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
+        var titleRow = new Grid();
+        titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         Grid.SetColumn(_titleBox, 0);
         Grid.SetColumn(themeSwitch, 1);
-        var actions = new StackPanel
+        titleRow.Children.Add(_titleBox);
+        titleRow.Children.Add(themeSwitch);
+
+        var actions = new WrapPanel
         {
             Orientation = Orientation.Horizontal,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(12, 0, 0, 0),
+            Margin = new Thickness(0, 6, 0, 0),
             Children = { copyImgBtn, copyHtmlBtn, savePngBtn, saveHtmlBtn, printBtn }
         };
-        Grid.SetColumn(actions, 2);
-        topGrid.Children.Add(_titleBox);
-        topGrid.Children.Add(themeSwitch);
-        topGrid.Children.Add(actions);
+
+        var headerStack = new StackPanel { Children = { titleRow, actions } };
 
         var header = new Border
         {
@@ -113,7 +113,7 @@ internal sealed class StepGuideWindow : Window
             BorderBrush = Palette.Line,
             BorderThickness = new Thickness(0, 0, 0, 1),
             Padding = new Thickness(16, 12, 16, 12),
-            Child = topGrid
+            Child = headerStack
         };
 
         // ── Scrollable Step Cards ──────────────────────────────────────────────
@@ -160,6 +160,16 @@ internal sealed class StepGuideWindow : Window
             if (e.Key == Key.Escape && Keyboard.FocusedElement is not TextBox)
             {
                 Close();
+                e.Handled = true;
+            }
+            else if (e.Key == Key.C && Keyboard.Modifiers == ModifierKeys.Control && Keyboard.FocusedElement is not TextBox)
+            {
+                CopyAsImage();
+                e.Handled = true;
+            }
+            else if (e.Key == Key.S && Keyboard.Modifiers == ModifierKeys.Control)
+            {
+                SavePng();
                 e.Handled = true;
             }
             else if (e.Key == Key.P && Keyboard.Modifiers == ModifierKeys.Control)
@@ -428,10 +438,17 @@ internal sealed class StepGuideWindow : Window
         const int cardPad = 16;
         const int cardGap = 18;
         const int headerH = 54;
-        const int stepHeadH = 38;
+        const int minStepHeadH = 38;
 
-        var rendered = new List<(BitmapSource Img, int DrawW, int DrawH, string Caption, int Number)>(_steps.Count);
+        var bg = _darkTheme ? Palette.Freeze(0x15, 0x15, 0x15) : Palette.Freeze(0xFF, 0xFF, 0xFF);
+        var cardBg = _darkTheme ? Palette.Freeze(0x22, 0x22, 0x22) : Palette.Freeze(0xF8, 0xFA, 0xFC);
+        var border = _darkTheme ? Palette.Freeze(0x2E, 0x2E, 0x2E) : Palette.Freeze(0xE2, 0xE8, 0xF0);
+        var ink = _darkTheme ? Palette.Freeze(0xF2, 0xF2, 0xF2) : Palette.Freeze(0x0F, 0x17, 0x2A);
+        var muted = _darkTheme ? Palette.Freeze(0x8A, 0x8A, 0x8A) : Palette.Freeze(0x64, 0x74, 0x8B);
+
+        var rendered = new List<(BitmapSource Img, int DrawW, int DrawH, FormattedText CapFt, int HeadH, int Number)>(_steps.Count);
         int contentW = 640;
+        var bitmaps = new List<(BitmapSource Img, int DrawW, int DrawH, string Caption, int Number)>(_steps.Count);
         for (int i = 0; i < _steps.Count; i++)
         {
             var bmp = RenderStepBitmap(_steps[i], i + 1);
@@ -440,21 +457,29 @@ internal sealed class StepGuideWindow : Window
             int dh = Math.Max(1, (int)Math.Round(bmp.PixelHeight * scale));
             if (dw > contentW) contentW = dw;
             string cap = string.IsNullOrWhiteSpace(_steps[i].Caption) ? $"Step {i + 1}" : _steps[i].Caption.Trim();
-            rendered.Add((bmp, dw, dh, cap, i + 1));
+            bitmaps.Add((bmp, dw, dh, cap, i + 1));
         }
 
         int cardW = contentW + cardPad * 2;
         int totalW = cardW + pad * 2;
+        var capTypeface = new Typeface(Palette.Font, FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
         int totalH = pad + headerH;
-        foreach (var item in rendered)
-            totalH += cardPad + stepHeadH + item.DrawH + cardPad + cardGap;
+        foreach (var b in bitmaps)
+        {
+            var capFt = new FormattedText(
+                b.Caption,
+                CultureInfo.CurrentCulture,
+                FlowDirection.LeftToRight,
+                capTypeface,
+                15,
+                ink,
+                1.0)
+            { MaxTextWidth = Math.Max(120, cardW - cardPad * 2 - 40) };
+            int headH = Math.Max(minStepHeadH, (int)Math.Ceiling(capFt.Height) + 14);
+            rendered.Add((b.Img, b.DrawW, b.DrawH, capFt, headH, b.Number));
+            totalH += cardPad + headH + b.DrawH + cardPad + cardGap;
+        }
         totalH += pad - cardGap;
-
-        var bg = _darkTheme ? Palette.Freeze(0x15, 0x15, 0x15) : Palette.Freeze(0xFF, 0xFF, 0xFF);
-        var cardBg = _darkTheme ? Palette.Freeze(0x22, 0x22, 0x22) : Palette.Freeze(0xF8, 0xFA, 0xFC);
-        var border = _darkTheme ? Palette.Freeze(0x2E, 0x2E, 0x2E) : Palette.Freeze(0xE2, 0xE8, 0xF0);
-        var ink = _darkTheme ? Palette.Freeze(0xF2, 0xF2, 0xF2) : Palette.Freeze(0x0F, 0x17, 0x2A);
-        var muted = _darkTheme ? Palette.Freeze(0x8A, 0x8A, 0x8A) : Palette.Freeze(0x64, 0x74, 0x8B);
 
         var visual = new DrawingVisual();
         using (var dc = visual.RenderOpen())
@@ -488,7 +513,7 @@ internal sealed class StepGuideWindow : Window
 
             foreach (var item in rendered)
             {
-                double cardH = cardPad + stepHeadH + item.DrawH + cardPad;
+                double cardH = cardPad + item.HeadH + item.DrawH + cardPad;
                 var cardRect = new Rect(pad, y, cardW, cardH);
                 dc.DrawRoundedRectangle(cardBg, borderPen, cardRect, 10, 10);
 
@@ -504,20 +529,10 @@ internal sealed class StepGuideWindow : Window
                     Brushes.White,
                     1.0);
                 dc.DrawText(numFt, new Point(bCenter.X - numFt.Width / 2, bCenter.Y - numFt.Height / 2 - 0.5));
+                dc.DrawText(item.CapFt, new Point(pad + cardPad + 36, y + cardPad + 3));
 
-                var capFt = new FormattedText(
-                    item.Caption,
-                    CultureInfo.CurrentCulture,
-                    FlowDirection.LeftToRight,
-                    new Typeface(Palette.Font, FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal),
-                    15,
-                    ink,
-                    1.0)
-                { MaxTextWidth = cardW - cardPad * 2 - 40 };
-                dc.DrawText(capFt, new Point(pad + cardPad + 36, y + cardPad + 3));
-
-                // Step image
-                var imgRect = new Rect(pad + cardPad, y + cardPad + stepHeadH, item.DrawW, item.DrawH);
+                // Step image (starts below measured multi-line caption so it never clips text)
+                var imgRect = new Rect(pad + cardPad, y + cardPad + item.HeadH, item.DrawW, item.DrawH);
                 var clip = new RectangleGeometry(imgRect, 6, 6);
                 clip.Freeze();
                 dc.PushClip(clip);

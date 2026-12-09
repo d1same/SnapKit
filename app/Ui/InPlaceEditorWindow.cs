@@ -81,7 +81,7 @@ internal sealed class InPlaceEditorWindow : Window
         _surface = new ShotSurface(session.Document);
         _toolbar = new ToolbarView(showFit: false);
         _frameInk = Dash(Brushes.Black, 4);
-        _frame = Dash(Palette.Text, 0);
+        _frame = Dash(Brushes.White, 0);
 
         _dimTop = DimBar();
         _dimBottom = DimBar();
@@ -326,9 +326,17 @@ internal sealed class InPlaceEditorWindow : Window
             _session.PickColorFromPixel(hex);
             _surface.ColorHex = _session.ColorHex;
         };
-        _surface.SelectionChanged += mark => _session.SetSelectedKind(mark?.Kind);
-        _toolbar.UndoClicked += () => _session.Document.Undo();
-        _toolbar.RedoClicked += () => _session.Document.Redo();
+        _surface.SelectionChanged += mark => _session.SyncFromSelection(mark);
+        _toolbar.UndoClicked += () =>
+        {
+            _surface.CommitEditing();
+            _session.Document.Undo();
+        };
+        _toolbar.RedoClicked += () =>
+        {
+            _surface.CommitEditing();
+            _session.Document.Redo();
+        };
         _toolbar.ClearAllClicked += () =>
         {
             _surface.CommitEditing();
@@ -465,7 +473,7 @@ internal sealed class InPlaceEditorWindow : Window
             || Math.Abs(_toolbar.DesiredSize.Width - _placedToolW) > 4
             || Math.Abs(_toolbar.DesiredSize.Height - _placedToolH) > 2;
         if (changed)
-            LayoutElements(measureToolbar: false);
+            LayoutElements(measureToolbar: true);
     }
 
     /// <summary>
@@ -868,6 +876,8 @@ internal sealed class InPlaceEditorWindow : Window
             return;
         e.Handled = true;
         _surface.CommitEditing();
+        if (edge == SelectionEdge.Move && _surface.HasSelection)
+            _surface.ClearSelection();
         _adjust = edge;
         _adjustStart = _session.Document.View;
         NativeMethods.GetCursorPos(out var point);
@@ -954,7 +964,7 @@ internal sealed class InPlaceEditorWindow : Window
         double height = _session.Document.View.Height / scale;
         double x = dip.X - left;
         double y = dip.Y - top;
-        if (x < -8 || y < -8 || x > width + 8 || y > height + 8)
+        if (x < -12 || y < -12 || x > width + 12 || y > height + 12)
             return null;
 
         if (_moveGrip.Visibility == Visibility.Visible && _moveGrip.ActualWidth > 0)
@@ -972,8 +982,10 @@ internal sealed class InPlaceEditorWindow : Window
         if (IsSpaceMoveHeld() && x >= 0 && y >= 0 && x <= width && y <= height)
             return SelectionEdge.Move;
 
-        const double corner = 18;
-        const double edge = 12;
+        // Generous outer grab (-12px) with a slim inner inset (10px corner / 6px edge)
+        // so annotations can be placed right up near edges without fighting the resize frame.
+        const double corner = 10;
+        const double edge = 6;
         const double midHalf = 22;
 
         bool nearLeft = x <= corner;

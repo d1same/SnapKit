@@ -26,14 +26,20 @@ internal sealed class PinnedWindow : Window
         return shadow;
     }
 
+    private const double ChromeInset = 26; // 12*2 outer shadow margin + 1*2 frame border
     private readonly BitmapSource _image;
     private readonly AppState? _state;
     private readonly double _defaultWidth;
     private readonly double _defaultHeight;
     private readonly double _aspect;
     private readonly Border _hoverBar;
+    private readonly TextBlock _copyLabel;
     private readonly TextBlock _ocrLabel;
+    private readonly Border? _editChip;
+    private readonly TextBlock? _editLabel;
+    private readonly Border _saveChip;
     private readonly TextBlock _saveLabel;
+    private readonly Border _opacityPill;
     private readonly TextBlock _opacityText;
     private readonly Border _toast;
     private readonly TextBlock _toastText;
@@ -71,12 +77,13 @@ internal sealed class PinnedWindow : Window
             FontSize = 10.5,
             VerticalAlignment = VerticalAlignment.Center
         };
+        _copyLabel = MarginLeft(HoverLabel("Copy", Palette.Ink), 4);
         var copyChip = HoverChip(
             new StackPanel
             {
                 Orientation = Orientation.Horizontal,
                 VerticalAlignment = VerticalAlignment.Center,
-                Children = { LucideIcons.Create(LucideIcon.Copy, Palette.Ink, size: 12.5, strokeWidth: 2.0), MarginLeft(HoverLabel("Copy", Palette.Ink), 4) }
+                Children = { LucideIcons.Create(LucideIcon.Copy, Palette.Ink, size: 12.5, strokeWidth: 2.0), _copyLabel }
             },
             "Copy image  (Ctrl+C or double-click)", TryCopy, primary: true);
         _ocrLabel = MarginLeft(HoverLabel("OCR", Palette.Text), 4);
@@ -88,8 +95,20 @@ internal sealed class PinnedWindow : Window
                 Children = { LucideIcons.Create(LucideIcon.Ocr, Palette.Text, size: 12.5, strokeWidth: 1.9), _ocrLabel }
             },
             "Copy text / table (OCR)  (O · Ctrl+Shift+O)", RunOcr, primary: false);
+        if (_state != null)
+        {
+            _editLabel = MarginLeft(HoverLabel("Edit", Palette.Text), 4);
+            _editChip = HoverChip(
+                new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Children = { LucideIcons.Create(LucideIcon.Pen, Palette.Text, size: 12.5, strokeWidth: 1.9), _editLabel }
+                },
+                "Edit / Annotate pin  (E)", EditPin, primary: false);
+        }
         _saveLabel = MarginLeft(HoverLabel("Save", Palette.Text), 4);
-        var saveChip = HoverChip(
+        _saveChip = HoverChip(
             new StackPanel
             {
                 Orientation = Orientation.Horizontal,
@@ -97,9 +116,18 @@ internal sealed class PinnedWindow : Window
                 Children = { LucideIcons.Create(LucideIcon.Save, Palette.Text, size: 12.5, strokeWidth: 1.9), _saveLabel }
             },
             "Save image  (Ctrl+S · Ctrl+Shift+S quick save)", SaveAs, primary: false);
-        var opacityPill = HoverChip(_opacityText, "Opacity (Ctrl+Scroll 20%–100%, click to cycle)", CycleOpacity, primary: false);
+        _opacityPill = HoverChip(_opacityText, "Opacity (Ctrl+Scroll 20%–100%, click to cycle)", CycleOpacity, primary: false);
         var closeChip = HoverChip(LucideIcons.Create(LucideIcon.Close, Palette.Text, size: 13, strokeWidth: 2.0), "Close pin  (Esc)", Close, primary: false);
         closeChip.MinWidth = 24;
+
+        var hoverRow = new StackPanel { Orientation = Orientation.Horizontal };
+        hoverRow.Children.Add(copyChip);
+        hoverRow.Children.Add(ocrChip);
+        if (_editChip != null)
+            hoverRow.Children.Add(_editChip);
+        hoverRow.Children.Add(_saveChip);
+        hoverRow.Children.Add(_opacityPill);
+        hoverRow.Children.Add(closeChip);
 
         _hoverBar = new Border
         {
@@ -113,11 +141,7 @@ internal sealed class PinnedWindow : Window
             BorderThickness = new Thickness(1),
             Opacity = 0,
             IsHitTestVisible = false,
-            Child = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Children = { copyChip, ocrChip, saveChip, opacityPill, closeChip }
-            }
+            Child = hoverRow
         };
 
         // Transient status toast pill (green #22C55E exclusively for "Copied!")
@@ -192,13 +216,20 @@ internal sealed class PinnedWindow : Window
 
         var monitor = MonitorQuery.UnderCursor();
         double dpiScale = monitor.Scale <= 0 ? 1 : monitor.Scale;
-        double width = image.PixelWidth / dpiScale;
-        double height = image.PixelHeight / dpiScale;
-        double maxW = (monitor.Width / dpiScale) * 0.72;
-        double maxH = (monitor.Height / dpiScale) * 0.72;
-        double scale = Math.Min(1, Math.Min(maxW / Math.Max(1, width), maxH / Math.Max(1, height)));
-        _defaultWidth = Math.Max(96, width * scale);
-        _defaultHeight = Math.Max(56, height * scale);
+        double contentW = image.PixelWidth / dpiScale;
+        double contentH = image.PixelHeight / dpiScale;
+        double maxW = Math.Max(120, (monitor.Width / dpiScale) * 0.72 - ChromeInset);
+        double maxH = Math.Max(80, (monitor.Height / dpiScale) * 0.72 - ChromeInset);
+        double scale = Math.Min(1, Math.Min(maxW / Math.Max(1, contentW), maxH / Math.Max(1, contentH)));
+        double fittedW = Math.Max(72, contentW * scale);
+        double fittedH = Math.Max(40, fittedW / _aspect);
+        if (fittedH > maxH)
+        {
+            fittedH = maxH;
+            fittedW = Math.Max(72, fittedH * _aspect);
+        }
+        _defaultWidth = fittedW + ChromeInset;
+        _defaultHeight = fittedH + ChromeInset;
         Width = _defaultWidth;
         Height = _defaultHeight;
         UpdateHoverBarDensity(_defaultWidth);
@@ -304,46 +335,37 @@ internal sealed class PinnedWindow : Window
         if (Keyboard.Modifiers == ModifierKeys.None)
         {
             double factor = e.Delta > 0 ? 1.1 : 1.0 / 1.1;
-            ResizeKeepingCenter(Width * factor);
+            double curContentW = Math.Max(40, Width - ChromeInset);
+            ResizeKeepingCenter(curContentW * factor);
             e.Handled = true;
         }
     }
 
-    private void ResizeKeepingCenter(double desiredWidth)
+    private void ResizeKeepingCenter(double desiredContentWidth)
     {
-        double maxW = SystemParameters.WorkArea.Width * 0.94;
-        double maxH = SystemParameters.WorkArea.Height * 0.94;
-        double minW = Math.Max(96, 56 * _aspect);
-        double clampedW = Math.Clamp(desiredWidth, minW, Math.Min(maxW, maxH * _aspect));
-        double clampedH = Math.Max(56, clampedW / _aspect);
+        var monitor = MonitorQuery.UnderCursor();
+        double dpiScale = monitor.Scale <= 0 ? 1 : monitor.Scale;
+        double maxContentW = Math.Max(120, (monitor.Width / dpiScale) * 0.92 - ChromeInset);
+        double maxContentH = Math.Max(80, (monitor.Height / dpiScale) * 0.92 - ChromeInset);
+        double minContentW = Math.Max(72, 40 * _aspect);
+        double clampedContentW = Math.Clamp(desiredContentWidth, minContentW, Math.Min(maxContentW, maxContentH * _aspect));
+        double clampedContentH = Math.Max(40, clampedContentW / _aspect);
 
+        double nextW = clampedContentW + ChromeInset;
+        double nextH = clampedContentH + ChromeInset;
         double centerX = Left + Width / 2;
         double centerY = Top + Height / 2;
-        double nextLeft = centerX - clampedW / 2;
-        double nextTop = centerY - clampedH / 2;
-        ApplyBoundsAtomically(nextLeft, nextTop, clampedW, clampedH);
+        Left = centerX - nextW / 2;
+        Top = centerY - nextH / 2;
+        Width = nextW;
+        Height = nextH;
 
-        double pct = Math.Round((Width / Math.Max(1, _image.PixelWidth)) * 100);
-        ShowToast($"{Math.Round(Width)} × {Math.Round(Height)} · {pct:0}%");
-    }
-
-    private void ApplyBoundsAtomically(double leftDip, double topDip, double widthDip, double heightDip)
-    {
         var source = PresentationSource.FromVisual(this);
-        if (source?.CompositionTarget != null)
-        {
-            var m = source.CompositionTarget.TransformToDevice;
-            int px = (int)Math.Round(leftDip * m.M11);
-            int py = (int)Math.Round(topDip * m.M22);
-            int pw = Math.Max(1, (int)Math.Round(widthDip * m.M11));
-            int ph = Math.Max(1, (int)Math.Round(heightDip * m.M22));
-            WindowChrome.Place(this, px, py, pw, ph, m.M11, topmost: Topmost, activate: false, inTaskbar: ShowInTaskbar);
-            return;
-        }
-        Width = widthDip;
-        Height = heightDip;
-        Left = leftDip;
-        Top = topDip;
+        double actualDpi = source?.CompositionTarget?.TransformToDevice.M11 ?? dpiScale;
+        if (actualDpi <= 0)
+            actualDpi = 1;
+        double pct = Math.Round((clampedContentW * actualDpi / Math.Max(1, _image.PixelWidth)) * 100);
+        ShowToast($"{Math.Round(clampedContentW * actualDpi)} × {Math.Round(clampedContentH * actualDpi)} · {pct:0}%");
     }
 
     private void SetOpacity(double value)
@@ -441,9 +463,19 @@ internal sealed class PinnedWindow : Window
 
     private void UpdateHoverBarDensity(double widthDip)
     {
-        var labelVis = widthDip >= 290 ? Visibility.Visible : Visibility.Collapsed;
-        _ocrLabel.Visibility = labelVis;
-        _saveLabel.Visibility = labelVis;
+        double contentW = Math.Max(0, widthDip - ChromeInset);
+        var fullLabels = contentW >= 340 ? Visibility.Visible : Visibility.Collapsed;
+        _ocrLabel.Visibility = fullLabels;
+        if (_editLabel != null)
+            _editLabel.Visibility = fullLabels;
+        _saveLabel.Visibility = fullLabels;
+
+        bool veryNarrow = contentW < 235;
+        _copyLabel.Visibility = veryNarrow ? Visibility.Collapsed : Visibility.Visible;
+        _opacityPill.Visibility = veryNarrow ? Visibility.Collapsed : Visibility.Visible;
+        if (_editChip != null)
+            _editChip.Visibility = contentW < 185 ? Visibility.Collapsed : Visibility.Visible;
+        _saveChip.Visibility = contentW < 160 ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void SaveAs()

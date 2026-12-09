@@ -435,6 +435,11 @@ internal sealed class RecordHudWindow : Window
                     e.Handled = true;
                 }
             }
+            else if (e.Key == Key.Escape && _drawOverlay.IsDrawMode)
+            {
+                SetLiveDraw(false);
+                e.Handled = true;
+            }
         };
 
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
@@ -487,8 +492,29 @@ internal sealed class RecordHudWindow : Window
         _drawOverlay.SetDrawMode(enabled);
         _drawBar.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
         RefreshLiveDrawUi();
+        Dispatcher.BeginInvoke(ReclampHudIntoMonitor, DispatcherPriority.Loaded);
         // Keep HUD above the live draw canvas so Draw/Pause/Stop remain clickable at all times.
         WindowChrome.SetTopmost(this, true);
+    }
+
+    private void ReclampHudIntoMonitor()
+    {
+        if (!IsVisible)
+            return;
+        double scale = _monitor.Scale <= 0 ? 1 : _monitor.Scale;
+        UpdateLayout();
+        double monBottomDip = _monitor.Bottom / scale;
+        double monTopDip = _monitor.Y / scale;
+        double monRightDip = _monitor.Right / scale;
+        double monLeftDip = _monitor.X / scale;
+        double h = ActualHeight;
+        double w = ActualWidth;
+        if (h <= 0 || w <= 0)
+            return;
+        if (Top + h > monBottomDip)
+            Top = Math.Max(monTopDip, monBottomDip - h);
+        if (Left + w > monRightDip)
+            Left = Math.Max(monLeftDip, monRightDip - w);
     }
 
     private void SelectLiveTool(AnnotationKind kind)
@@ -551,7 +577,8 @@ internal sealed class RecordHudWindow : Window
             return;
         }
 
-        _readyRow.IsEnabled = false;
+        // Keep the cancel '×' button usable during the 3-2-1 countdown; disable only the other controls.
+        SetReadyOptionsEnabled(false);
         _countdownLeft = 3;
         _frameWindow.ShowCountdown(_countdownLeft);
         _countdownTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
@@ -566,10 +593,18 @@ internal sealed class RecordHudWindow : Window
             _countdownTimer?.Stop();
             _countdownTimer = null;
             _frameWindow.ShowCountdown(0);
-            _readyRow.IsEnabled = true;
+            SetReadyOptionsEnabled(true);
             StartRecording();
         };
         _countdownTimer.Start();
+    }
+
+    private void SetReadyOptionsEnabled(bool enabled)
+    {
+        int count = _readyRow.Children.Count;
+        // Last child in _readyRow is the Cancel '×' chip; leave it enabled so users can abort countdown.
+        for (int i = 0; i < count - 1; i++)
+            _readyRow.Children[i].IsEnabled = enabled;
     }
 
     private void StartRecording()
@@ -936,7 +971,7 @@ internal sealed class RecordHudWindow : Window
             _countdownText = new TextBlock
             {
                 Text = "3",
-                Foreground = Palette.TextBright,
+                Foreground = Brushes.White,
                 FontFamily = Palette.Font,
                 FontSize = 44,
                 FontWeight = FontWeights.Bold,
@@ -1010,13 +1045,13 @@ internal sealed class RecordHudWindow : Window
                     Width = Math.Max(4, r.Width),
                     Height = Math.Max(4, r.Height),
                     Background = Palette.Freeze(0x15, 0x15, 0x15, 0x48),
-                    BorderBrush = Palette.Text,
+                    BorderBrush = Brushes.White,
                     BorderThickness = new Thickness(1.25),
                     CornerRadius = new CornerRadius(3),
                     Child = new TextBlock
                     {
                         Text = "BLUR",
-                        Foreground = Palette.Text,
+                        Foreground = Brushes.White,
                         FontFamily = Palette.Mono,
                         FontSize = 9.5,
                         FontWeight = FontWeights.SemiBold,

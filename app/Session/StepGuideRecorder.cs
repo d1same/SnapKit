@@ -147,11 +147,12 @@ internal sealed class StepGuideRecorder : Window
             {
                 BlurRadius = 18,
                 ShadowDepth = 3,
-                Opacity = 0.5,
+                Opacity = Palette.IsLight ? 0.25 : 0.5,
                 Color = Colors.Black
             },
             Child = row
         };
+        RefreshStatus();
 
         MouseLeftButtonDown += (_, e) =>
         {

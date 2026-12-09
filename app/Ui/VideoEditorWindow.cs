@@ -746,11 +746,18 @@ internal sealed class VideoEditorWindow : Window
             sw.BorderThickness = new Thickness(active ? 2 : 1);
         }
 
+        double nearestStroke = NearestKey(_strokeDots.Select(x => x.Size), _stroke);
         foreach (var (size, dot) in _strokeDots)
-            dot.Background = Math.Abs(_stroke - size) < 0.6 ? Palette.Elevated : Brushes.Transparent;
+        {
+            bool active = Math.Abs(size - nearestStroke) < 0.01;
+            dot.Background = active ? Palette.ActiveSurface : Brushes.Transparent;
+            if (dot.Child is Ellipse e)
+                e.Fill = active ? Palette.Ink : Palette.Text;
+        }
 
+        double nearestBlur = NearestKey(_blurChips.Select(x => x.Strength), _stroke);
         foreach (var (strength, chip) in _blurChips)
-            PaintSmallChip(chip, Math.Abs(_stroke - strength) < 1.1);
+            PaintSmallChip(chip, Math.Abs(strength - nearestBlur) < 0.01);
 
         foreach (var (mode, chip) in _fillChips)
             PaintSmallChip(chip, _fillMode == mode);
@@ -883,7 +890,11 @@ internal sealed class VideoEditorWindow : Window
         _draft = new Annotation
         {
             Kind = kind,
-            ColorHex = kind == AnnotationKind.Redact ? "#111111" : _colorHex,
+            ColorHex = kind == AnnotationKind.Redact
+                ? "#111111"
+                : kind == AnnotationKind.Spotlight
+                    ? "#151515"
+                    : _colorHex,
             Stroke = _stroke,
             FontSize = _fontSize,
             FillMode = _fillMode,
@@ -1065,9 +1076,14 @@ internal sealed class VideoEditorWindow : Window
         };
         box.KeyDown += (_, e) =>
         {
-            if (e.Key is Key.Enter or Key.Escape)
+            if (e.Key == Key.Enter)
             {
                 CommitInlineText();
+                e.Handled = true;
+            }
+            else if (e.Key == Key.Escape)
+            {
+                CancelInlineText();
                 e.Handled = true;
             }
         };
@@ -1108,6 +1124,38 @@ internal sealed class VideoEditorWindow : Window
             }
         }
         _overlay.InvalidateVisual();
+    }
+
+    private void CancelInlineText()
+    {
+        if (_inlineEditor == null || !_editingTextId.HasValue)
+            return;
+
+        var box = _inlineEditor;
+        var id = _editingTextId.Value;
+        _inlineEditor = null;
+        _editingTextId = null;
+        _inlineHost.Children.Remove(box);
+
+        if (_track.Find(id) is { } item && item.Annotation.Kind == AnnotationKind.Text && string.IsNullOrWhiteSpace(item.Annotation.Text))
+            _track.Remove(id);
+        _overlay.InvalidateVisual();
+    }
+
+    private static double NearestKey(IEnumerable<double> keys, double value)
+    {
+        double best = double.NaN;
+        double bestDiff = double.MaxValue;
+        foreach (double k in keys)
+        {
+            double d = Math.Abs(k - value);
+            if (d < bestDiff)
+            {
+                bestDiff = d;
+                best = k;
+            }
+        }
+        return best;
     }
 
     private TimedAnnotation? HitTestActive(PointD pt)
@@ -1229,7 +1277,7 @@ internal sealed class VideoEditorWindow : Window
             dc.DrawRectangle(null, SelectionDashPen, new Rect(bx, by, Math.Max(14, bw), Math.Max(14, bh)));
 
             foreach (var h in AnnotationHandles.For(mark))
-                dc.DrawEllipse(Palette.TextBright, HandleBorderPen, new Point(h.Position.X, h.Position.Y), 5.5, 5.5);
+                dc.DrawEllipse(Brushes.White, HandleBorderPen, new Point(h.Position.X, h.Position.Y), 5.5, 5.5);
         }
     }
 
@@ -1296,7 +1344,7 @@ internal sealed class VideoEditorWindow : Window
                 FlowDirection.LeftToRight,
                 BlurTagTypeface,
                 10,
-                Palette.Text,
+                Brushes.White,
                 1.0);
             dc.DrawRoundedRectangle(BlurTagBg, null, new Rect(rect.X + 4, rect.Y + 4, tag.Width + 8, tag.Height + 3), 3, 3);
             dc.DrawText(tag, new Point(rect.X + 8, rect.Y + 5));
@@ -1429,15 +1477,21 @@ internal sealed class VideoEditorWindow : Window
 
     private void SetActionsEnabled(bool enabled)
     {
+        double op = enabled ? 1.0 : 0.45;
         _copyBtn.IsEnabled = enabled;
+        _copyBtn.Opacity = op;
         _quickSaveBtn.IsEnabled = enabled;
+        _quickSaveBtn.Opacity = op;
         _saveAsBtn.IsEnabled = enabled;
+        _saveAsBtn.Opacity = op;
+        _timeline.IsEnabled = enabled;
+        _timeline.Opacity = enabled ? 1.0 : 0.65;
     }
 
     // ── Keyboard Shortcuts ──────────────────────────────────────────────────────
     private void OnKeyDown(object sender, KeyEventArgs e)
     {
-        if (_inlineEditor != null)
+        if (_inlineEditor != null || _exporting)
             return;
 
         var mods = Keyboard.Modifiers;
@@ -1447,6 +1501,12 @@ internal sealed class VideoEditorWindow : Window
             if (e.Key == Key.Y) { _track.Redo(); e.Handled = true; return; }
             if (e.Key == Key.C) { _ = ExportAndCopyAsync(); e.Handled = true; return; }
             if (e.Key == Key.S) { _ = ExportAndSaveAsAsync(); e.Handled = true; return; }
+        }
+        if (mods == (ModifierKeys.Control | ModifierKeys.Shift) && e.Key == Key.Z)
+        {
+            _track.Redo();
+            e.Handled = true;
+            return;
         }
         if (mods == (ModifierKeys.Control | ModifierKeys.Shift) && e.Key == Key.S)
         {
@@ -2101,13 +2161,17 @@ internal sealed class VideoEditorWindow : Window
             else if (_drag == DragMode.TrimStart)
             {
                 double end = _previewTrimEnd ?? _track.TrimEndSeconds;
-                _previewTrimStart = Math.Clamp(sec, 0, Math.Max(0, end - TimedAnnotation.MinDurationSeconds));
+                double next = Math.Clamp(sec, 0, Math.Max(0, end - TimedAnnotation.MinDurationSeconds));
+                _previewTrimStart = next;
+                SeekRequested?.Invoke(next);
                 LayoutScrubber();
             }
             else if (_drag == DragMode.TrimEnd)
             {
                 double start = _previewTrimStart ?? _track.TrimStartSeconds;
-                _previewTrimEnd = Math.Clamp(sec, start + TimedAnnotation.MinDurationSeconds, _track.DurationSeconds);
+                double next = Math.Clamp(sec, start + TimedAnnotation.MinDurationSeconds, _track.DurationSeconds);
+                _previewTrimEnd = next;
+                SeekRequested?.Invoke(next);
                 LayoutScrubber();
             }
         }

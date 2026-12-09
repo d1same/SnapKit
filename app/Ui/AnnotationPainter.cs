@@ -70,7 +70,7 @@ internal static class AnnotationPainter
         var clip = new EllipseGeometry(center, radius, radius);
         clip.Freeze();
         dc.PushClip(clip);
-        dc.DrawEllipse(Palette.Bg, null, center, radius, radius);
+        dc.DrawEllipse(Palette.Freeze(0x14, 0x14, 0x16), null, center, radius, radius);
 
         if (underlay != null && view is { Width: > 0, Height: > 0 } v)
         {
@@ -126,29 +126,43 @@ internal static class AnnotationPainter
 
     public static void DrawSpotlight(DrawingContext dc, ShotDocument document, Annotation? draft)
     {
-        Annotation? spot = draft is { Kind: AnnotationKind.Spotlight, Points.Count: >= 2 }
-            ? draft
-            : document.Annotations.LastOrDefault(a => a.Kind == AnnotationKind.Spotlight && a.Points.Count >= 2);
-        if (spot == null)
+        var spots = new List<Annotation>();
+        for (int i = 0; i < document.Annotations.Count; i++)
+        {
+            var a = document.Annotations[i];
+            if (a.Kind == AnnotationKind.Spotlight && a.Points.Count >= 2)
+                spots.Add(a);
+        }
+        if (draft is { Kind: AnnotationKind.Spotlight, Points.Count: >= 2 })
+            spots.Add(draft);
+        if (spots.Count == 0)
             return;
-        var hole = Box(spot);
-        if (hole.Width < 2 || hole.Height < 2)
-            return;
+
         var view = new Rect(document.View.X, document.View.Y, document.View.Width, document.View.Height);
         var dim = new StreamGeometry { FillRule = FillRule.EvenOdd };
+        bool anyHole = false;
         using (var ctx = dim.Open())
         {
             ctx.BeginFigure(view.TopLeft, isFilled: true, isClosed: true);
             ctx.LineTo(view.TopRight, false, false);
             ctx.LineTo(view.BottomRight, false, false);
             ctx.LineTo(view.BottomLeft, false, false);
-            ctx.BeginFigure(hole.TopLeft, isFilled: true, isClosed: true);
-            ctx.LineTo(hole.TopRight, false, false);
-            ctx.LineTo(hole.BottomRight, false, false);
-            ctx.LineTo(hole.BottomLeft, false, false);
+            foreach (var spot in spots)
+            {
+                var hole = Box(spot);
+                if (hole.Width < 2 || hole.Height < 2)
+                    continue;
+                anyHole = true;
+                ctx.BeginFigure(hole.TopLeft, isFilled: true, isClosed: true);
+                ctx.LineTo(hole.TopRight, false, false);
+                ctx.LineTo(hole.BottomRight, false, false);
+                ctx.LineTo(hole.BottomLeft, false, false);
+            }
         }
+        if (!anyHole)
+            return;
         dim.Freeze();
-        dc.DrawGeometry(Palette.Brush(spot.ColorHex, 0x8C), null, dim);
+        dc.DrawGeometry(Palette.Brush(spots[^1].ColorHex, 0x8C), null, dim);
     }
 
     public static Rect Bubble(Annotation annotation, out FormattedText text)

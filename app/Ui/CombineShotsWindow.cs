@@ -49,7 +49,7 @@ internal sealed class CombineShotsWindow : Window
         }
 
         Title = Brand.Name + " — Combine Recent Shots";
-        Width = 940;
+        Width = 980;
         Height = 640;
         MinWidth = 680;
         MinHeight = 460;
@@ -128,7 +128,7 @@ internal sealed class CombineShotsWindow : Window
         var themeGroup = SegGroup(_darkChip, _lightChip);
         themeGroup.Margin = new Thickness(8, 0, 0, 0);
 
-        var optionsRow = new StackPanel
+        var optionsRow = new WrapPanel
         {
             Orientation = Orientation.Horizontal,
             VerticalAlignment = VerticalAlignment.Center,
@@ -136,28 +136,30 @@ internal sealed class CombineShotsWindow : Window
         };
 
         var copyBtn = UiChrome.ActionButton("Copy combined", CopyCombined, ButtonTone.Primary, minWidth: 122);
-        copyBtn.Margin = new Thickness(0, 0, 6, 0);
+        copyBtn.Margin = new Thickness(0, 4, 6, 0);
         var editBtn = UiChrome.ActionButton("Open in Editor", OpenInEditor, ButtonTone.Secondary, minWidth: 112);
-        editBtn.Margin = new Thickness(0, 0, 6, 0);
+        editBtn.Margin = new Thickness(0, 4, 6, 0);
         var saveBtn = UiChrome.ActionButton("Save PNG…", SavePng, ButtonTone.Secondary, minWidth: 86);
-        saveBtn.Margin = new Thickness(0, 0, 6, 0);
+        saveBtn.Margin = new Thickness(0, 4, 6, 0);
+        saveBtn.ToolTip = "Save combined image as PNG  (Ctrl+S)";
         var printBtn = UiChrome.ActionButton("Print…", PrintCombined, ButtonTone.Secondary, minWidth: 72);
+        printBtn.Margin = new Thickness(0, 4, 0, 0);
         printBtn.ToolTip = "Print combined image  (Ctrl+P)";
 
-        var actionRow = new StackPanel
+        var actionRow = new WrapPanel
         {
             Orientation = Orientation.Horizontal,
             VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 4, 0, 0),
             Children = { copyBtn, editBtn, saveBtn, printBtn }
         };
 
-        var barGrid = new Grid();
-        barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        Grid.SetColumn(optionsRow, 0);
-        Grid.SetColumn(actionRow, 1);
-        barGrid.Children.Add(optionsRow);
-        barGrid.Children.Add(actionRow);
+        var barGrid = new WrapPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Children = { optionsRow, actionRow }
+        };
+        optionsRow.Margin = new Thickness(0, 0, 12, 0);
 
         _status = new TextBlock
         {
@@ -198,6 +200,11 @@ internal sealed class CombineShotsWindow : Window
             else if (e.Key == Key.C && Keyboard.Modifiers == ModifierKeys.Control)
             {
                 CopyCombined();
+                e.Handled = true;
+            }
+            else if (e.Key == Key.S && Keyboard.Modifiers == ModifierKeys.Control)
+            {
+                SavePng();
                 e.Handled = true;
             }
             else if (e.Key == Key.P && Keyboard.Modifiers == ModifierKeys.Control)
@@ -383,6 +390,12 @@ internal sealed class CombineShotsWindow : Window
                     _selected.Remove(item);
                 else if (_selected.Count < 6)
                     _selected.Add(item);
+                else
+                {
+                    _status.Foreground = Palette.Muted;
+                    _status.Text = "Maximum 6 shots can be combined at once.";
+                    return;
+                }
                 RefreshAll();
             };
             _listPanel.Children.Add(card);

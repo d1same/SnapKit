@@ -124,6 +124,12 @@ internal static class EditorKeys
         }
         if (e.Key == Key.Escape && mods == ModifierKeys.None)
         {
+            if (surface.HasSelection)
+            {
+                surface.ClearSelection();
+                e.Handled = true;
+                return true;
+            }
             close();
             e.Handled = true;
             return true;

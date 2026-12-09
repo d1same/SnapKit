@@ -250,6 +250,7 @@ internal sealed class UpdateWindow : Window
     {
         _update.IsEnabled = false;
         _later.Content = "Cancel";
+        _status.Foreground = Palette.Muted;
         _progressWrap.Visibility = Visibility.Visible;
         _progressBar.IsIndeterminate = true;
         _percentText.Text = "";

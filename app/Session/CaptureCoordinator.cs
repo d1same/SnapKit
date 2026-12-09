@@ -303,7 +303,7 @@ internal sealed class CaptureCoordinator
                 throw new InvalidOperationException("No monitors were found.");
             Feedback(new[] { shot.Monitor });
             var editor = InPlaceEditorWindow.Show(shot.Pixels, shot.Monitor.X, shot.Monitor.Y, shot.Monitor, _state);
-            editor.Closed += (_, _) => { };
+            editor.Activate();
         }
         catch (Exception ex)
         {

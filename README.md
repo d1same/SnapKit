@@ -33,7 +33,7 @@ Install signed MSIX builds directly from the [Microsoft Store](https://apps.micr
 
 ### Option 2: Direct download (GitHub Releases)
 
-Download `SnapKit-win-x64.zip` from the [latest release](https://github.com/d1same/SnapKit/releases/latest) (currently **0.5.6**). Unzip it and run `SnapKit.exe` once.
+Download `SnapKit-win-x64.zip` from the [latest release](https://github.com/d1same/SnapKit/releases/latest) (currently **0.5.7**). Unzip it and run `SnapKit.exe` once.
 
 That first run installs SnapKit for the current user. A non-blocking progress window stays responsive while it copies, so the install is never a silent pause. The program is copied to `%LOCALAPPDATA%\Programs\SnapKit\`, a Start menu shortcut is created, and an entry appears in Settings → Apps so it can be uninstalled. The copy you launched from the zip then closes, and the installed copy opens beside the clock. It also starts with Windows. Turn that off in Settings if you do not want it. Running a newer zip shows **Updating SnapKit**, closes whatever SnapKit is already running, and replaces it.
 

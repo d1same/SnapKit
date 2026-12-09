@@ -47,10 +47,30 @@ internal sealed class CountdownWindow : Window
                         FontFamily = Palette.Font,
                         FontSize = 14,
                         HorizontalAlignment = HorizontalAlignment.Center
+                    },
+                    new TextBlock
+                    {
+                        Text = "Esc to cancel",
+                        Foreground = Palette.Subtle,
+                        FontFamily = Palette.Font,
+                        FontSize = 11,
+                        Margin = new Thickness(0, 6, 0, 0),
+                        HorizontalAlignment = HorizontalAlignment.Center
                     }
                 }
             }
         };
+        PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == System.Windows.Input.Key.Escape)
+            {
+                Close();
+                e.Handled = true;
+            }
+        };
+        MouseLeftButtonDown += (_, _) => Close();
+        Cursor = System.Windows.Input.Cursors.Hand;
+        ToolTip = "Click or press Esc to cancel";
         SourceInitialized += (_, _) => Place();
     }
 

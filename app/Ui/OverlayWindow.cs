@@ -292,7 +292,7 @@ internal sealed class OverlayWindow : Window
             Child = _loupeHex
         });
 
-        _hintText = new TextBlock { Foreground = Palette.Text, FontFamily = Palette.Font, FontSize = 13 };
+        _hintText = new TextBlock { Foreground = Brushes.White, FontFamily = Palette.Font, FontSize = 13 };
         _hint = new Border
         {
             VerticalAlignment = VerticalAlignment.Top,
@@ -311,7 +311,7 @@ internal sealed class OverlayWindow : Window
         {
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(0, 52, 0, 0),
+            Margin = new Thickness(0, 58, 0, 0),
             Visibility = Visibility.Collapsed,
             Background = Palette.Card,
             BorderBrush = Palette.Line,
@@ -380,6 +380,16 @@ internal sealed class OverlayWindow : Window
         MouseLeftButtonDown += OnDown;
         MouseMove += OnMove;
         MouseLeftButtonUp += OnUp;
+        LostMouseCapture += (_, _) =>
+        {
+            if (!_dragging)
+                return;
+            _dragging = false;
+            _spaceMoving = false;
+            Cursor = _session.Mode == OverlayMode.Area ? Cursors.Cross : Cursors.Hand;
+            _loupe.Visibility = Visibility.Collapsed;
+            RefreshChrome();
+        };
         PreviewMouseWheel += OnWheel;
         MouseRightButtonDown += (_, _) => _session.Dismiss();
         PreviewKeyDown += OnKey;
@@ -594,6 +604,14 @@ internal sealed class OverlayWindow : Window
             FinishFull();
             e.Handled = true;
         }
+        else if (e.Key == Key.Enter && _session.Mode == OverlayMode.Window)
+        {
+            NativeMethods.GetCursorPos(out var cursor);
+            var window = _session.Snapshot.TopWindowAt(cursor.X, cursor.Y);
+            if (window != null)
+                FinishWindow(window);
+            e.Handled = true;
+        }
         else if (e.Key == Key.Enter && _session.Mode == OverlayMode.Area && _snaps.Count > 0)
         {
             CaptureSnap(_snaps[_snapIndex]);
@@ -779,6 +797,13 @@ internal sealed class OverlayWindow : Window
                 ScreenY = Shot.Monitor.Y + _dragY,
                 Monitor = Shot.Monitor
             });
+            return;
+        }
+        var (upX, upY) = CursorLocal(inclusiveEdge: true);
+        if (Math.Abs(upX - _startX) > 4 || Math.Abs(upY - _startY) > 4)
+        {
+            // Small accidental drag: reset instead of capturing the entire background window.
+            RefreshChrome();
             return;
         }
         if (_snaps.Count == 0)
@@ -1079,7 +1104,7 @@ internal sealed class OverlayWindow : Window
         {
             bool on = i == _snapIndex;
             _choiceChips[i].Background = on ? Palette.Elevated : Brushes.Transparent;
-            _choiceChips[i].BorderBrush = on ? Brushes.White : Brushes.Transparent;
+            _choiceChips[i].BorderBrush = on ? Palette.Text : Brushes.Transparent;
             _choiceChips[i].BorderThickness = new Thickness(1);
         }
     }

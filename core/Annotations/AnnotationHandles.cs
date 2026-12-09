@@ -94,7 +94,9 @@ public static class AnnotationHandles
             return;
         }
 
-        var corner = constrain ? ShapeMath.ConstrainSquare(anchor, target) : target;
+        var corner = (constrain || annotation.Kind == AnnotationKind.Magnifier)
+            ? ShapeMath.ConstrainSquare(anchor, target)
+            : target;
         double minX = Math.Min(anchor.X, corner.X);
         double minY = Math.Min(anchor.Y, corner.Y);
         double maxX = Math.Max(anchor.X, corner.X);

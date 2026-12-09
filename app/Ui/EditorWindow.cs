@@ -159,9 +159,17 @@ internal sealed class EditorWindow : Window
             _session.PickColorFromPixel(hex);
             _surface.ColorHex = _session.ColorHex;
         };
-        _surface.SelectionChanged += mark => _session.SetSelectedKind(mark?.Kind);
-        _toolbar.UndoClicked += () => _session.Document.Undo();
-        _toolbar.RedoClicked += () => _session.Document.Redo();
+        _surface.SelectionChanged += mark => _session.SyncFromSelection(mark);
+        _toolbar.UndoClicked += () =>
+        {
+            _surface.CommitEditing();
+            _session.Document.Undo();
+        };
+        _toolbar.RedoClicked += () =>
+        {
+            _surface.CommitEditing();
+            _session.Document.Redo();
+        };
         _toolbar.ClearAllClicked += () =>
         {
             _surface.CommitEditing();

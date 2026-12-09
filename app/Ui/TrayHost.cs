@@ -36,8 +36,9 @@ internal sealed class TrayHost : IDisposable
         _menu.Opening += (_, _) => RebuildDynamicItems();
         _menu.Closed += (_, _) =>
         {
-            // Release recent submenu items after any click handler runs so closed menu items never retain captures.
-            RunOnWpf(() =>
+            // Always defer via BeginInvoke so clicked ToolStripMenuItem handlers finish before disposal.
+            var dispatcher = System.Windows.Application.Current?.Dispatcher;
+            dispatcher?.BeginInvoke(() =>
             {
                 if (!_disposed && !_menu.Visible)
                     ClearRecentDropdownItems();
@@ -234,9 +235,18 @@ internal sealed class TrayHost : IDisposable
 
     public void Balloon(string title, string text)
     {
-        _icon.BalloonTipTitle = title;
-        _icon.BalloonTipText = text.Length > 240 ? text[..240] : text;
-        _icon.ShowBalloonTip(2500);
+        if (_disposed || string.IsNullOrWhiteSpace(text))
+            return;
+        try
+        {
+            _icon.BalloonTipTitle = string.IsNullOrWhiteSpace(title) ? Brand.Name : title;
+            _icon.BalloonTipText = text.Length > 240 ? text[..240] : text;
+            _icon.ShowBalloonTip(2500);
+        }
+        catch
+        {
+            // Tray icon may already be disposed during shutdown.
+        }
     }
 
     public void Dispose()
@@ -322,7 +332,7 @@ internal sealed class TrayHost : IDisposable
         int count = _state.Recent.Items.Count;
         _recent.Text = count > 0 ? $"Recent captures ({count})" : "Recent captures";
         _pinClipboardItem.Enabled = ClipboardHasImage();
-        _combineItem.Text = "Combine shots…";
+        _combineItem.Text = count >= 2 ? "Combine shots…" : "Combine shots… (need 2+)";
         _combineItem.Enabled = count >= 2;
 
         ClearRecentDropdownItems();

@@ -219,6 +219,63 @@ internal sealed class EditorSession : IDisposable
         }
     }
 
+    public void SyncFromSelection(Annotation? mark)
+    {
+        var nextKind = mark?.Kind;
+        bool changed = SelectedKind != nextKind;
+        SelectedKind = nextKind;
+        if (mark != null)
+        {
+            if (mark.Kind == AnnotationKind.Redact)
+            {
+                string norm = HexColor.Normalize(mark.ColorHex, RedactColorHex);
+                if (!string.Equals(RedactColorHex, norm, StringComparison.OrdinalIgnoreCase))
+                {
+                    RedactColorHex = norm;
+                    changed = true;
+                }
+            }
+            else if (mark.Kind != AnnotationKind.Blur && mark.Kind != AnnotationKind.Spotlight)
+            {
+                string norm = HexColor.Normalize(mark.ColorHex, ColorHex);
+                if (!string.Equals(ColorHex, norm, StringComparison.OrdinalIgnoreCase))
+                {
+                    ColorHex = norm;
+                    changed = true;
+                }
+            }
+
+            if (mark.Kind is AnnotationKind.Pen or AnnotationKind.Line or AnnotationKind.Arrow or AnnotationKind.Rectangle or AnnotationKind.Ellipse or AnnotationKind.Highlighter or AnnotationKind.Blur or AnnotationKind.Magnifier)
+            {
+                double s = Math.Clamp(mark.Stroke, 1, 16);
+                if (Math.Abs(Stroke - s) > 0.01)
+                {
+                    Stroke = s;
+                    changed = true;
+                }
+            }
+
+            if (mark.Kind is AnnotationKind.Text or AnnotationKind.Callout or AnnotationKind.Number)
+            {
+                double fs = Math.Clamp(mark.FontSize, 10, 64);
+                if (Math.Abs(FontSize - fs) > 0.01)
+                {
+                    FontSize = fs;
+                    changed = true;
+                }
+            }
+
+            if (mark.Kind is AnnotationKind.Rectangle or AnnotationKind.Ellipse && FillMode != mark.FillMode)
+            {
+                FillMode = mark.FillMode;
+                changed = true;
+            }
+        }
+
+        if (changed)
+            Changed?.Invoke();
+    }
+
     public void SetSelectedKind(AnnotationKind? kind)
     {
         if (SelectedKind == kind)

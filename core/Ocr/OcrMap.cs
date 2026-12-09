@@ -22,6 +22,27 @@ public static class OcrMap
     }
 
     /// <summary>
+    /// Maps an OCR box from a padded/scaled preprocessed bitmap back to exact source image pixels.
+    /// </summary>
+    public static OcrBox ToImagePixels(
+        OcrBox engine,
+        int padX,
+        int padY,
+        double scaleX,
+        double scaleY,
+        int imageWidth,
+        int imageHeight)
+    {
+        double invX = 1.0 / Math.Max(1e-6, scaleX);
+        double invY = 1.0 / Math.Max(1e-6, scaleY);
+        double x = Math.Clamp((engine.X - padX) * invX, 0, imageWidth);
+        double y = Math.Clamp((engine.Y - padY) * invY, 0, imageHeight);
+        double right = Math.Clamp((engine.Right - padX) * invX, x, imageWidth);
+        double bottom = Math.Clamp((engine.Bottom - padY) * invY, y, imageHeight);
+        return new OcrBox(x, y, Math.Max(0, right - x), Math.Max(0, bottom - y));
+    }
+
+    /// <summary>
     /// Place an image-pixel box onto the surface that shows the capture.
     /// <paramref name="viewWidth"/> and <paramref name="viewHeight"/> are that surface
     /// in the same units as <paramref name="originX"/> and <paramref name="originY"/>

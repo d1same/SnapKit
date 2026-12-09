@@ -273,7 +273,7 @@ internal sealed class ShotSurface : Grid
         double thickness = Math.Max(1, 1.5 * PixelScale);
         var halo = new Pen(Palette.Freeze(0, 0, 0, 0xB0), thickness + 1 * PixelScale);
         halo.Freeze();
-        var pen = new Pen(Palette.Text, thickness) { DashStyle = new DashStyle(new[] { 4d, 3d }, 0) };
+        var pen = new Pen(Brushes.White, thickness) { DashStyle = new DashStyle(new[] { 4d, 3d }, 0) };
         pen.Freeze();
         dc.DrawRectangle(Palette.Freeze(242, 242, 242, 0x14), halo, rect);
         dc.DrawRectangle(null, pen, rect);
@@ -286,17 +286,17 @@ internal sealed class ShotSurface : Grid
         {
             var rect = annotation.Kind == AnnotationKind.Callout
                 ? AnnotationPainter.Bubble(annotation, out _)
-                : AnnotationPainter.Box(annotation);
-            if (annotation.Kind == AnnotationKind.Text)
-                rect = new Rect(rect.X, rect.Y, Math.Max(rect.Width, Math.Max(24, annotation.Text.Length * annotation.FontSize * 0.55)), Math.Max(rect.Height, annotation.FontSize * 1.4));
-            else if (annotation.Kind == AnnotationKind.Number)
+                : annotation.Kind == AnnotationKind.Text
+                    ? TextBounds(annotation)
+                    : AnnotationPainter.Box(annotation);
+            if (annotation.Kind == AnnotationKind.Number)
             {
                 double r = Math.Max(12, annotation.FontSize * 0.72) + 3;
                 rect = new Rect(annotation.Points[0].X - r, annotation.Points[0].Y - r, r * 2, r * 2);
             }
             var halo = new Pen(Palette.Freeze(0, 0, 0, 0xB8), 2.2 * scale);
             halo.Freeze();
-            var dash = new Pen(Palette.Text, 1.2 * scale) { DashStyle = new DashStyle(new[] { 4d, 3d }, 0) };
+            var dash = new Pen(Brushes.White, 1.2 * scale) { DashStyle = new DashStyle(new[] { 4d, 3d }, 0) };
             dash.Freeze();
             dc.DrawRectangle(null, halo, rect);
             dc.DrawRectangle(null, dash, rect);
@@ -525,7 +525,16 @@ internal sealed class ShotSurface : Grid
             if (cropping)
             {
                 var (x, y, w, h) = ShapeMath.Bounds(draft.Points);
-                Document.SetView(new IntRect((int)Math.Floor(x), (int)Math.Floor(y), (int)Math.Round(w), (int)Math.Round(h)));
+                if (w < 8 || h < 8)
+                {
+                    _paint.InvalidateVisual();
+                    return;
+                }
+                var cropped = Document.View.Intersect(new IntRect((int)Math.Floor(x), (int)Math.Floor(y), (int)Math.Round(w), (int)Math.Round(h)));
+                if (cropped.Width >= 8 && cropped.Height >= 8)
+                    Document.SetView(cropped);
+                else
+                    _paint.InvalidateVisual();
                 return;
             }
             if (draft.Kind == AnnotationKind.Callout)
@@ -597,8 +606,16 @@ internal sealed class ShotSurface : Grid
             SetSelected(annotation.Id);
             return;
         }
-        Document.UpdateText(annotation.Id, text);
+        if (annotation.Kind == AnnotationKind.Text && string.IsNullOrWhiteSpace(text))
+        {
+            Document.RemoveAnnotation(annotation.Id);
+            SetSelected(null);
+            return;
+        }
+        Document.UpdateText(annotation.Id, string.IsNullOrWhiteSpace(text) ? "Note" : text);
     }
+
+    public void ClearSelection() => SetSelected(null);
 
     private void EnsureBox()
     {
@@ -615,6 +632,14 @@ internal sealed class ShotSurface : Grid
             CaretBrush = Brushes.White,
             Visibility = Visibility.Collapsed,
             ContextMenu = null
+        };
+        _box.TextChanged += (_, _) =>
+        {
+            if (_suppress || _editing == null || _editing.Kind != AnnotationKind.Callout || _box.Visibility != Visibility.Visible)
+                return;
+            _editing.Text = _box.Text ?? "";
+            PositionTextBox();
+            _paint.InvalidateVisual();
         };
         _box.LostKeyboardFocus += (_, _) => CommitText();
         _box.PreviewKeyDown += (_, e) =>
@@ -642,14 +667,16 @@ internal sealed class ShotSurface : Grid
             var bubble = AnnotationPainter.Bubble(_editing, out _);
             Canvas.SetLeft(_box, (bubble.X - Document.View.X + 10) / PixelScale);
             Canvas.SetTop(_box, (bubble.Y - Document.View.Y + 6) / PixelScale);
-            _box.Width = Math.Max(24, (bubble.Width - 20) / PixelScale);
+            // Allow smooth typing growth up to Bubble's 280px max text width.
+            double textW = Math.Max(bubble.Width - 20, 84);
+            _box.Width = Math.Min(280, textW) / PixelScale;
             return;
         }
         if (_editing.Points.Count == 0)
             return;
         Canvas.SetLeft(_box, (_editing.Points[0].X - Document.View.X) / PixelScale);
         Canvas.SetTop(_box, (_editing.Points[0].Y - Document.View.Y) / PixelScale);
-        _box.Width = Math.Max(80, 240 / PixelScale);
+        _box.Width = Math.Max(120, 520 / PixelScale);
     }
 
     private Annotation NewMark() => new()
@@ -670,7 +697,11 @@ internal sealed class ShotSurface : Grid
             EditorTool.Crop => AnnotationKind.Rectangle,
             _ => AnnotationKind.Pen
         },
-        ColorHex = Tool == EditorTool.Redact ? RedactColorHex : ColorHex,
+        ColorHex = Tool == EditorTool.Redact
+            ? RedactColorHex
+            : Tool == EditorTool.Spotlight
+                ? "#151515"
+                : ColorHex,
         Stroke = StrokeWidth,
         FontSize = FontSize,
         FillMode = FillMode
@@ -748,11 +779,26 @@ internal sealed class ShotSurface : Grid
         }
         if (annotation.Kind is AnnotationKind.Pen or AnnotationKind.Line or AnnotationKind.Arrow or AnnotationKind.Highlighter)
             return Distance(annotation.Points, point) <= Math.Max(8, (annotation.Kind == AnnotationKind.Highlighter ? annotation.Stroke * 4 : annotation.Stroke) + 4);
-        var rect = AnnotationPainter.Box(annotation);
-        if (annotation.Kind == AnnotationKind.Text)
-            rect = new Rect(rect.X, rect.Y, Math.Max(rect.Width, Math.Max(24, annotation.Text.Length * annotation.FontSize * 0.55)), Math.Max(rect.Height, annotation.FontSize * 1.4));
+        var rect = annotation.Kind == AnnotationKind.Text
+            ? TextBounds(annotation)
+            : AnnotationPainter.Box(annotation);
         rect.Inflate(6, 6);
         return rect.Contains(point.X, point.Y);
+    }
+
+    private static Rect TextBounds(Annotation annotation)
+    {
+        var rect = AnnotationPainter.Box(annotation);
+        string[] lines = (annotation.Text ?? "").Replace("\r\n", "\n").Split('\n');
+        int maxCols = 1;
+        foreach (string line in lines)
+        {
+            if (line.Length > maxCols)
+                maxCols = line.Length;
+        }
+        double estW = Math.Min(520, Math.Max(24, maxCols * annotation.FontSize * 0.58));
+        double estH = Math.Max(annotation.FontSize * 1.4, lines.Length * annotation.FontSize * 1.38);
+        return new Rect(rect.X, rect.Y, Math.Max(rect.Width, estW), Math.Max(rect.Height, estH));
     }
 
     private static double Distance(IReadOnlyList<PointD> points, PointD point)

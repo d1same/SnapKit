@@ -223,9 +223,15 @@ internal sealed class ToolbarView : StackPanel
         };
         _hex.KeyDown += (_, e) =>
         {
+            if (e.Key == Key.Escape)
+            {
+                Keyboard.ClearFocus();
+                e.Handled = true;
+                return;
+            }
             if (e.Key != Key.Enter)
                 return;
-            CommitHex();
+            // Clearing focus triggers LostKeyboardFocus -> CommitHex() once (avoiding double commit).
             Keyboard.ClearFocus();
             e.Handled = true;
         };
@@ -346,6 +352,8 @@ internal sealed class ToolbarView : StackPanel
             Foreground = Palette.Muted,
             FontFamily = Palette.Font,
             FontSize = 10.5,
+            MaxWidth = 260,
+            TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(6, 0, 2, 0),
             Visibility = Visibility.Collapsed
@@ -429,12 +437,20 @@ internal sealed class ToolbarView : StackPanel
         if (_zoomText != null && session.ZoomPercent is { } pct)
             _zoomText.Text = $"{Math.Round(pct)}%";
 
-        _undo.Opacity = session.Document.CanUndo ? 1 : 0.32;
-        _redo.Opacity = session.Document.CanRedo ? 1 : 0.32;
-        _clear.Opacity = session.Document.Annotations.Count > 0 ? 1 : 0.32;
+        SetChipEnabled(_undo, session.Document.CanUndo);
+        SetChipEnabled(_redo, session.Document.CanRedo);
+        SetChipEnabled(_clear, session.Document.Annotations.Count > 0);
         _resetStepLabel.Text = session.Document.NextNumber > 1 ? $"Reset #1 (#{session.Document.NextNumber})" : "Step #1";
-        _resetStep.Opacity = session.Document.NextNumber > 1 ? 1 : 0.5;
+        SetChipEnabled(_resetStep, session.Document.NextNumber > 1, disabledOpacity: 0.45);
         _sync = false;
+    }
+
+    private static void SetChipEnabled(Border chip, bool enabled, double disabledOpacity = 0.32)
+    {
+        chip.IsHitTestVisible = enabled;
+        chip.Opacity = enabled ? 1.0 : disabledOpacity;
+        if (!enabled && chip.Background == Palette.Hover)
+            chip.Background = Brushes.Transparent;
     }
 
     private void UpdateContextualControls(EditorSession session)
@@ -490,9 +506,10 @@ internal sealed class ToolbarView : StackPanel
         else
         {
             _copiedPill.Visibility = Visibility.Collapsed;
-            if (!string.IsNullOrWhiteSpace(session.Status) && session.Status.Length <= 42)
+            if (!string.IsNullOrWhiteSpace(session.Status))
             {
                 _statusText.Text = "· " + session.Status;
+                _statusText.ToolTip = session.Status;
                 _statusText.Visibility = Visibility.Visible;
             }
             else

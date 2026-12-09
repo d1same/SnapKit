@@ -13,12 +13,14 @@ namespace SnapKit;
 /// </summary>
 internal sealed class OcrSelectWindow : Window
 {
-    private static readonly SolidColorBrush Idle = Palette.Freeze(242, 242, 242, 0x26);
-    private static readonly SolidColorBrush Hot = Palette.Freeze(242, 242, 242, 0x48);
-    private static readonly SolidColorBrush On = Palette.Freeze(242, 242, 242, 0x72);
-    private static readonly SolidColorBrush BoxEdge = Palette.Freeze(21, 21, 21, 0x88);
-    private static readonly SolidColorBrush BoxEdgeOn = Palette.Freeze(242, 242, 242, 0xE6);
-    private static readonly SolidColorBrush GuideLight = Palette.Freeze(242, 242, 242, 0x8C);
+    private static readonly SolidColorBrush Idle = Palette.Freeze(0x0A, 0x84, 0xFF, 0x1A);
+    private static readonly SolidColorBrush Hot = Palette.Freeze(0x0A, 0x84, 0xFF, 0x38);
+    private static readonly SolidColorBrush On = Palette.Freeze(0x0A, 0x84, 0xFF, 0x5E);
+    private static readonly SolidColorBrush BoxEdge = Palette.Freeze(0x0A, 0x84, 0xFF, 0x7A);
+    private static readonly SolidColorBrush BoxEdgeOn = Palette.Freeze(0x0A, 0x84, 0xFF, 0xF0);
+    private static readonly SolidColorBrush BandStroke = Palette.Freeze(0x0A, 0x84, 0xFF, 0xEE);
+    private static readonly SolidColorBrush BandFill = Palette.Freeze(0x0A, 0x84, 0xFF, 0x24);
+    private static readonly SolidColorBrush GuideLight = Palette.Freeze(0x0A, 0x84, 0xFF, 0xB8);
     private static readonly SolidColorBrush GuideDark = Palette.Freeze(21, 21, 21, 0x99);
 
     private readonly PixelBuffer _image;
@@ -188,10 +190,16 @@ internal sealed class OcrSelectWindow : Window
             try { DragMove(); } catch { /* mouse already released */ }
         };
 
-        Content = new DockPanel
+        Content = new Border
         {
-            LastChildFill = true,
-            Children = { At(bar, Dock.Bottom), stage }
+            BorderBrush = Palette.LineStrong,
+            BorderThickness = new Thickness(1),
+            Background = Palette.Bg,
+            Child = new DockPanel
+            {
+                LastChildFill = true,
+                Children = { At(bar, Dock.Bottom), stage }
+            }
         };
 
         UpdateModeChrome();
@@ -595,10 +603,10 @@ internal sealed class OcrSelectWindow : Window
     {
         _band ??= new Rectangle
         {
-            Stroke = Brushes.White,
-            StrokeThickness = 1,
-            StrokeDashArray = new DoubleCollection { 3, 2 },
-            Fill = Palette.Freeze(255, 255, 255, 0x18),
+            Stroke = BandStroke,
+            StrokeThickness = 1.5,
+            StrokeDashArray = new DoubleCollection { 4, 2 },
+            Fill = BandFill,
             IsHitTestVisible = false
         };
         if (!_marks.Children.Contains(_band))
@@ -620,16 +628,28 @@ internal sealed class OcrSelectWindow : Window
         if (_tableMode)
         {
             var table = _page.TableFor(_selected);
+            string tsv = table.ToTsv();
             CopySelection(
-                table.ToTsv(),
+                tsv,
                 table.ColumnCount > 1 || table.RowCount > 1
                     ? $"Copied table ({table.ColumnCount} cols × {table.RowCount} rows) — paste into Excel!"
-                    : "Copied! Paste it anywhere.");
+                    : FormatCopiedPreview(tsv));
         }
         else
         {
-            CopySelection(_page.TextFor(_selected), "Copied! Paste it anywhere.");
+            string text = _page.TextFor(_selected);
+            CopySelection(text, FormatCopiedPreview(text));
         }
+    }
+
+    private static string FormatCopiedPreview(string text)
+    {
+        string single = text.Replace("\r\n", " ").Replace('\n', ' ').Replace('\r', ' ').Trim();
+        if (single.Length == 0)
+            return "Copied!";
+        if (single.Length > 48)
+            single = single[..48] + "…";
+        return $"Copied: \"{single}\"";
     }
 
     private void CopySelection(string text, string successMessage = "Copied! Paste it anywhere.")

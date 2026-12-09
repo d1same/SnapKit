@@ -533,7 +533,10 @@ internal sealed class SettingsWindow : Window
         double top = Top;
         double width = ActualWidth > 0 ? ActualWidth : Width;
         double height = ActualHeight > 0 ? ActualHeight : Height;
+        bool wasListening = _listening != null;
         StopListening();
+        if (wasListening)
+            _state.Hotkeys.RegisterAll();
         var fresh = new SettingsWindow(_state)
         {
             WindowStartupLocation = WindowStartupLocation.Manual,
